@@ -1,0 +1,590 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: tolak seluruh akses yang tidak diizinkan secara eksplisit
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(hash) {
+      return hash is string
+        && hash.size() == 64
+        && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isPrimaryAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'supervisioniflmalang@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.token.email.lower()))
+      );
+    }
+
+    function isValidRelationship(rel) {
+      return rel is string && rel in ['Atasan', 'Teman Sebaya', 'Bawahan'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.addedBy is string && data.addedBy.size() >= 3 && data.addedBy.size() <= 200
+        && data.createdAt == request.time;
+    }
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll(['activePeriodId', 'updatedAt'])
+        && data.keys().hasOnly(['activePeriodId', 'updatedAt'])
+        && isValidId(data.activePeriodId)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPeriod(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'isOpen', 'deadline', 'questions',
+          'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'isOpen', 'deadline', 'questions', 'questionItems',
+          'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt',
+          'allowMemberSeeRaters', 'raterReminderTemplate'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.isOpen is bool
+        && data.deadline is string && data.deadline.size() <= 64
+        && data.questions is list && data.questions.size() <= 40
+        && (!('questionItems' in data) || (data.questionItems is list && data.questionItems.size() >= 1 && data.questionItems.size() <= 40))
+        && data.openQuestion is string && data.openQuestion.size() <= 500
+        && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 5000
+        && data.assignmentCount is int && data.assignmentCount >= 0 && data.assignmentCount <= 50000
+        && (!('allowMemberSeeRaters' in data) || data.allowMemberSeeRaters is bool)
+        && (!('raterReminderTemplate' in data) || (data.raterReminderTemplate is string && data.raterReminderTemplate.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll([
+          'id', 'code', 'codeHash', 'name', 'role', 'department',
+          'division', 'email', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'code', 'codeHash', 'name', 'role', 'department',
+          'division', 'email', 'whatsapp', 'kategori', 'eventIds', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() == 5 && data.code.matches('^[0-9]{5}$')
+        && isValidCodeHash(data.codeHash)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.role is string && data.role.size() <= 120
+        && data.department is string && data.department.size() <= 120
+        && data.division is string && data.division.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32))
+        && (!('kategori' in data) || (data.kategori is string && data.kategori in ['staf', 'dirman', 'tidak_dinilai']))
+        && (!('eventIds' in data) || (data.eventIds is list && data.eventIds.size() <= 50 && (data.eventIds.size() == 0 || data.eventIds[0] is string)))
+        && (!('kategori' in data) || data.kategori != 'dirman' || !('eventIds' in data) || data.eventIds.size() == 0)
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAttendanceEvent(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'type', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.type is string && data.type in ['program', 'projek']
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAttendanceMeeting(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'date', 'order', 'jenis', 'eventIds',
+          'sifat', 'includeDirman', 'status', 'entries', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'date', 'order', 'jenis', 'eventIds',
+          'sifat', 'includeDirman', 'status', 'entries', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.date is string && data.date.size() <= 32
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.jenis is string && data.jenis in ['event', 'bersama', 'dirman']
+        && data.eventIds is list && data.eventIds.size() <= 50
+        && (data.eventIds.size() == 0 || data.eventIds[0] is string)
+        && data.sifat is string && data.sifat in ['wajib', 'tidak_wajib']
+        && (data.jenis == 'bersama' || data.sifat == 'wajib')
+        && data.includeDirman is bool
+        && (data.jenis == 'bersama' || data.includeDirman == false)
+        && data.status is string && data.status in ['draf', 'selesai']
+        && data.entries is map && data.entries.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll([
+          'id', 'evaluatorId', 'evaluatorName', 'evaluateeId',
+          'evaluateeName', 'relationship', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'evaluatorId', 'evaluatorName', 'evaluateeId',
+          'evaluateeName', 'relationship', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.evaluatorId)
+        && data.evaluatorName is string && data.evaluatorName.size() >= 1 && data.evaluatorName.size() <= 160
+        && isValidId(data.evaluateeId)
+        && data.evaluateeName is string && data.evaluateeName.size() >= 1 && data.evaluateeName.size() <= 160
+        && data.evaluatorId != data.evaluateeId
+        && isValidRelationship(data.relationship)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMemberPortal(data) {
+      return data.keys().hasAll([
+          'evaluatorId', 'evaluatorName', 'role', 'department', 'division',
+          'active', 'allowedAssignmentIds', 'assignments', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'evaluatorId', 'evaluatorName', 'role', 'department', 'division',
+          'whatsapp', 'active', 'allowedAssignmentIds', 'assignments', 'updatedAt'
+        ])
+        && isValidId(data.evaluatorId)
+        && data.evaluatorName is string && data.evaluatorName.size() >= 1 && data.evaluatorName.size() <= 160
+        && data.role is string && data.role.size() <= 120
+        && data.department is string && data.department.size() <= 120
+        && data.division is string && data.division.size() <= 120
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32))
+        && data.active is bool
+        && data.allowedAssignmentIds is list && data.allowedAssignmentIds.size() <= 200
+        && data.assignments is list && data.assignments.size() <= 200
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPortalProgress(data) {
+      return data.keys().hasAll(['submittedIds', 'updatedAt'])
+        && data.keys().hasOnly(['submittedIds', 'updatedAt'])
+        && data.submittedIds is list
+        && data.submittedIds.size() <= 200
+        && data.updatedAt == request.time;
+    }
+
+    function isValidResponse(data, assignmentId) {
+      return data.keys().hasAll([
+          'assignmentId', 'evaluatorId', 'evaluateeId', 'relationship', 'codeHash',
+          'answers', 'comment', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'assignmentId', 'evaluatorId', 'evaluateeId', 'relationship', 'codeHash',
+          'answers', 'comment', 'submittedAt',
+          'q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q12'
+        ])
+        && data.assignmentId == assignmentId
+        && isValidId(data.evaluatorId)
+        && isValidId(data.evaluateeId)
+        && data.evaluatorId != data.evaluateeId
+        && isValidRelationship(data.relationship)
+        && isValidCodeHash(data.codeHash)
+        && data.answers is map
+        && data.answers.size() >= 1 && data.answers.size() <= 40
+        && data.comment is string && data.comment.size() <= 5000
+        && data.submittedAt == request.time;
+    }
+
+    function isAuthorizedSubmission(periodId, assignmentId, data) {
+      let period = get(/databases/$(database)/documents/periods/$(periodId)).data;
+      let portal = get(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(data.codeHash)).data;
+      return period.isOpen == true
+        && portal.active == true
+        && portal.evaluatorId == data.evaluatorId
+        && (assignmentId in portal.allowedAssignmentIds);
+    }
+
+    function isValidMemberProgressAppend(periodId, codeHash) {
+      return get(/databases/$(database)/documents/periods/$(periodId)).data.isOpen == true
+        && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['submittedIds', 'updatedAt'])
+        && incoming().submittedIds.size() == existing().submittedIds.size() + 1
+        && incoming().submittedIds.hasAll(existing().submittedIds);
+    }
+
+    // --- Collection Rules ---
+
+    // Startup connection check (no PII)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin registry (only primary admin can manage; admins can check their own email doc)
+    match /admins/{emailLower} {
+      allow get: if isPrimaryAdmin() || (hasVerifiedEmail() && request.auth.token.email.lower() == emailLower);
+      allow list: if isPrimaryAdmin();
+      allow create: if isPrimaryAdmin()
+        && emailLower.size() >= 3 && emailLower.size() <= 200
+        && isValidAdminUser(incoming())
+        && incoming().email.lower() == emailLower;
+      allow update: if false;
+      allow delete: if isPrimaryAdmin();
+    }
+
+    // Global app settings (activePeriodId, branding logo, & version tags; admin writes only)
+    match /settings/{settingId} {
+      allow get: if settingId == 'app' || settingId == 'branding' || settingId == 'versions';
+      allow list: if false;
+      allow create, update: if isAdmin() && (
+        (settingId == 'app' && isValidAppSettings(incoming())) ||
+        (settingId == 'versions'
+          && incoming().keys().hasAll(['updatedAt'])
+          && incoming().keys().hasOnly(['copy', 'branding', 'appearance', 'photos', 'updatedAt'])
+          && (!('copy' in incoming()) || (incoming().copy is string && incoming().copy.size() <= 64))
+          && (!('branding' in incoming()) || (incoming().branding is string && incoming().branding.size() <= 64))
+          && (!('appearance' in incoming()) || (incoming().appearance is string && incoming().appearance.size() <= 64))
+          && (!('photos' in incoming()) || (incoming().photos is map && incoming().photos.size() <= 10))
+          && incoming().updatedAt == request.time) ||
+        (settingId == 'branding'
+          && incoming().keys().hasAll(['logoDataUrl', 'organizationName', 'updatedAt'])
+          && incoming().keys().hasOnly([
+            'logoDataUrl', 'organizationName',
+            'logoShape', 'logoFit', 'logoPadding', 'logoBg',
+            'logoPdfSize', 'logoPdfAlign', 'logoShowInPdfHeader',
+            'updatedAt'
+          ])
+          && incoming().logoDataUrl is string && incoming().logoDataUrl.size() <= 300000
+          && incoming().organizationName is string && incoming().organizationName.size() <= 160
+          && (!('logoShape' in incoming()) || incoming().logoShape in ['rounded', 'circle', 'square'])
+          && (!('logoFit' in incoming()) || incoming().logoFit in ['contain', 'cover'])
+          && (!('logoPadding' in incoming()) || (incoming().logoPadding is number && incoming().logoPadding >= 0 && incoming().logoPadding <= 24))
+          && (!('logoBg' in incoming()) || incoming().logoBg in ['white', 'transparent'])
+          && (!('logoPdfSize' in incoming()) || (incoming().logoPdfSize is number && incoming().logoPdfSize >= 36 && incoming().logoPdfSize <= 140))
+          && (!('logoPdfAlign' in incoming()) || incoming().logoPdfAlign in ['left', 'center'])
+          && (!('logoShowInPdfHeader' in incoming()) || incoming().logoShowInPdfHeader is bool)
+          && incoming().updatedAt == request.time)
+      );
+      allow delete: if isAdmin() && (settingId == 'app' || settingId == 'branding' || settingId == 'versions');
+    }
+
+    // Global appearance theme & uploaded background photos (public get for allowed doc IDs, admin writes only)
+    function isValidBgDocId(docId) {
+      return docId in ['bg_login', 'bg_member', 'bg_admin', 'bg_pdf_cover', 'bg_pdf_page'];
+    }
+
+    function isValidAppearanceConfig(data) {
+      return data.keys().hasAll([
+          'preset', 'accent', 'photoBlur', 'brightness', 'saturation',
+          'overlayDarkness', 'glassBlur', 'glassOpacity', 'cardRadius',
+          'pdfCardOpacity', 'animationsEnabled', 'transforms', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'preset', 'accent', 'photoBlur', 'brightness', 'saturation',
+          'overlayDarkness', 'glassBlur', 'glassOpacity', 'cardRadius',
+          'pdfCardOpacity', 'animationsEnabled', 'transforms', 'updatedAt'
+        ])
+        && data.preset in ['teal', 'navy', 'blue', 'purple', 'peach', 'dark']
+        && data.accent in ['teal', 'navy', 'blue', 'violet', 'rose', 'emerald']
+        && data.photoBlur is number && data.photoBlur >= 0 && data.photoBlur <= 30
+        && data.brightness is number && data.brightness >= 50 && data.brightness <= 150
+        && data.saturation is number && data.saturation >= 40 && data.saturation <= 180
+        && data.overlayDarkness is number && data.overlayDarkness >= 0 && data.overlayDarkness <= 70
+        && data.glassBlur is number && data.glassBlur >= 4 && data.glassBlur <= 40
+        && data.glassOpacity is number && data.glassOpacity >= 20 && data.glassOpacity <= 85
+        && data.cardRadius is number && data.cardRadius >= 14 && data.cardRadius <= 36
+        && data.pdfCardOpacity is number && data.pdfCardOpacity >= 45 && data.pdfCardOpacity <= 96
+        && data.animationsEnabled is bool
+        && data.transforms is map
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAppearancePhoto(docId, data) {
+      return data.keys().hasAll(['slot', 'dataUrl', 'luminance', 'transform', 'updatedAt'])
+        && data.keys().hasOnly(['slot', 'dataUrl', 'luminance', 'transform', 'updatedAt'])
+        && data.slot in ['login', 'member', 'admin', 'pdf_cover', 'pdf_page']
+        && ('bg_' + data.slot) == docId
+        && data.dataUrl is string
+        && data.dataUrl.size() <= 850000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.luminance is number && data.luminance >= 0 && data.luminance <= 255
+        && data.transform is map
+        && data.updatedAt == request.time;
+    }
+
+    match /appearance/{docId} {
+      allow get: if docId == 'config' || isValidBgDocId(docId);
+      allow list: if false;
+      allow create, update: if isAdmin() && (
+        (docId == 'config' && isValidAppearanceConfig(incoming())) ||
+        (isValidBgDocId(docId) && isValidAppearancePhoto(docId, incoming()))
+      );
+      allow delete: if isAdmin() && (docId == 'config' || isValidBgDocId(docId));
+    }
+
+    // Editable portal & PDF copy texts (public get for 'main', admin writes only, no list)
+    match /site_copy/{docId} {
+      allow get: if docId == 'main';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && docId == 'main'
+        && incoming().keys().hasAll(['texts', 'updatedAt'])
+        && incoming().keys().hasOnly(['texts', 'updatedAt'])
+        && incoming().texts is map
+        && incoming().texts.size() <= 120
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && docId == 'main';
+    }
+
+    // Periods & subcollections
+    match /periods/{periodId} {
+      allow get: if isValidId(periodId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(periodId)
+        && isValidPeriod(incoming())
+        && incoming().id == periodId
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(periodId)
+        && isValidPeriod(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin();
+
+      // Private member records including emails & plaintext 5-digit codes (ADMIN ONLY)
+      match /admin_members/{memberId} {
+        allow get, list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(memberId)
+          && isValidAdminMember(incoming())
+          && incoming().id == memberId
+          && incoming().createdAt == request.time;
+        allow update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(memberId)
+          && isValidAdminMember(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isAdmin();
+      }
+
+      // Full assignment table from pembagian.csv (ADMIN ONLY)
+      match /assignments/{assignmentId} {
+        allow get, list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(assignmentId)
+          && isValidAssignment(incoming())
+          && incoming().id == assignmentId
+          && incoming().createdAt == request.time;
+        allow update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(assignmentId)
+          && isValidAssignment(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isAdmin();
+      }
+
+      // Single-doc portal looked up by SHA-256 hash of 5-digit code (NO LIST for non-admin)
+      match /member_portals/{codeHash} {
+        allow get: if isValidId(periodId) && isValidCodeHash(codeHash);
+        allow list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && isValidMemberPortal(incoming());
+        allow delete: if isAdmin();
+      }
+
+      // Submitted assignment IDs per evaluator (NO scores/comments, NO LIST for non-admin)
+      match /portal_progress/{codeHash} {
+        allow get: if isValidId(periodId) && isValidCodeHash(codeHash);
+        allow list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && isValidPortalProgress(incoming());
+        allow update: if isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && isValidPortalProgress(incoming())
+          && (isAdmin() || isValidMemberProgressAppend(periodId, codeHash));
+        allow delete: if isAdmin();
+      }
+
+      // Assessment responses: write-once by assigned member, read/delete ADMIN ONLY
+      match /responses/{assignmentId} {
+        allow get, list: if isAdmin();
+        allow create: if isValidId(periodId)
+          && isValidId(assignmentId)
+          && isValidResponse(incoming(), assignmentId)
+          && isAuthorizedSubmission(periodId, assignmentId, incoming());
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+
+      // Email delivery status logs per member (ADMIN ONLY)
+      match /email_logs/{memberId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(memberId)
+          && incoming().keys().hasAll(['memberId', 'status', 'sentTo', 'error', 'updatedAt'])
+          && incoming().keys().hasOnly(['memberId', 'status', 'sentTo', 'error', 'updatedAt'])
+          && incoming().memberId == memberId
+          && incoming().status is string && incoming().status in ['sent', 'tidak terkirim', 'failed']
+          && incoming().sentTo is string && incoming().sentTo.size() <= 200
+          && incoming().error is string && incoming().error.size() <= 300
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
+
+      // Raport configuration (weights, grade thresholds, Drive links, OTP toggle) - ADMIN ONLY
+      match /raport_config/{configId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin() && isValidId(periodId) && configId == 'main';
+        allow delete: if isAdmin();
+      }
+
+      // Raw KPI & Attendance inputs + manual unlock flags - ADMIN ONLY
+      match /raport_inputs/{memberId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin() && isValidId(periodId) && isValidId(memberId);
+        allow delete: if isAdmin();
+      }
+
+      // Attendance events (Program & Projek) - ADMIN ONLY
+      match /events/{eventId} {
+        allow get, list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(eventId)
+          && isValidAttendanceEvent(incoming())
+          && incoming().id == eventId
+          && incoming().createdAt == request.time;
+        allow update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(eventId)
+          && isValidAttendanceEvent(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isAdmin() && isValidId(periodId) && isValidId(eventId);
+      }
+
+      // Attendance meetings & per-member scores/presence - ADMIN ONLY
+      match /meetings/{meetingId} {
+        allow get, list: if isAdmin();
+        allow create: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(meetingId)
+          && isValidAttendanceMeeting(incoming())
+          && incoming().id == meetingId
+          && incoming().createdAt == request.time;
+        allow update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(meetingId)
+          && isValidAttendanceMeeting(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isAdmin() && isValidId(periodId) && isValidId(meetingId);
+      }
+
+      // Frozen published raport snapshot looked up ONLY by SHA-256 codeHash (NO LIST for non-admin)
+      match /published_raports/{codeHash} {
+        allow get: if isAdmin() || (isValidId(periodId) && isValidCodeHash(codeHash));
+        allow list: if isAdmin();
+        allow create, update: if isAdmin() && isValidId(periodId) && isValidCodeHash(codeHash);
+        allow delete: if isAdmin();
+      }
+
+      // Assigned raters per evaluatee (name + optional WA only; NO scores/comments/relationships)
+      // Readable by own codeHash when allowMemberSeeRaters is true or absent (default ON for legacy periods)
+      match /rater_lists/{codeHash} {
+        allow get: if isAdmin() || (
+          isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && (
+            !('allowMemberSeeRaters' in get(/databases/$(database)/documents/periods/$(periodId)).data)
+            || get(/databases/$(database)/documents/periods/$(periodId)).data.allowMemberSeeRaters == true
+          )
+        );
+        allow list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && incoming().keys().hasAll(['raters', 'updatedAt'])
+          && incoming().keys().hasOnly(['raters', 'updatedAt'])
+          && incoming().raters is list
+          && incoming().raters.size() <= 200
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
+
+      // Completion flag ONLY (no timestamp, no score, no comment) so submission time cannot be inferred
+      match /rating_status/{assignmentId} {
+        allow get: if isAdmin() || (
+          isValidId(periodId)
+          && isValidId(assignmentId)
+          && (
+            !('allowMemberSeeRaters' in get(/databases/$(database)/documents/periods/$(periodId)).data)
+            || get(/databases/$(database)/documents/periods/$(periodId)).data.allowMemberSeeRaters == true
+          )
+        );
+        allow list: if isAdmin();
+        allow create: if isValidId(periodId)
+          && isValidId(assignmentId)
+          && incoming().keys().hasAll(['completed'])
+          && incoming().keys().hasOnly(['completed'])
+          && incoming().completed == true
+          && (
+            isAdmin() || (
+              get(/databases/$(database)/documents/periods/$(periodId)).data.isOpen == true
+              && !exists(/databases/$(database)/documents/periods/$(periodId)/responses/$(assignmentId))
+              && existsAfter(/databases/$(database)/documents/periods/$(periodId)/responses/$(assignmentId))
+            )
+          );
+        allow update: if isAdmin()
+          && incoming().keys().hasAll(['completed'])
+          && incoming().keys().hasOnly(['completed'])
+          && incoming().completed == true;
+        allow delete: if isAdmin();
+      }
+    }
+  }
+}

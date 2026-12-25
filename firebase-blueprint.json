@@ -1,0 +1,588 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Daftar email panitia tambahan yang diizinkan mengakses halaman admin selain admin utama.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Konfigurasi global aplikasi yang menunjuk periode aktif saat ini.",
+      "type": "object",
+      "properties": {
+        "activePeriodId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["activePeriodId", "updatedAt"]
+    },
+    "Period": {
+      "title": "Period",
+      "description": "Metadata periode penilaian, status buka/tutup, tenggat, dan daftar 12 pertanyaan CATME-B.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "isOpen": {
+          "type": "boolean"
+        },
+        "deadline": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "questions": {
+          "type": "array",
+          "description": "Daftar teks pertanyaan skala (dipertahankan untuk kompatibilitas, 0-40 item)."
+        },
+        "questionItems": {
+          "type": "array",
+          "description": "Daftar pertanyaan custom (skala 1-5 atau teks bebas, maks 40 item)."
+        },
+        "openQuestion": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "memberCount": {
+          "type": "integer"
+        },
+        "assignmentCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "isOpen",
+        "deadline",
+        "questions",
+        "openQuestion",
+        "memberCount",
+        "assignmentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Data lengkap anggota termasuk email dan kode unik 5 digit. Hanya dapat dibaca dan diubah oleh Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^[0-9]{5}$"
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "kategori": {
+          "type": "string",
+          "enum": ["staf", "dirman", "tidak_dinilai"],
+          "description": "Kategori anggota untuk aturan Kehadiran & Keaktifan."
+        },
+        "eventIds": {
+          "type": "array",
+          "description": "Daftar ID event (Program/Projek) yang diikuti staf (maks 50; dirman wajib kosong)."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "codeHash",
+        "name",
+        "role",
+        "department",
+        "division",
+        "email",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Pasangan penilai-dinilai persis sesuai pembagian.csv. Hanya dapat dibaca dan diubah oleh Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "evaluateeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluateeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "relationship": {
+          "type": "string",
+          "enum": ["Atasan", "Teman Sebaya", "Bawahan"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "evaluatorId",
+        "evaluatorName",
+        "evaluateeId",
+        "evaluateeName",
+        "relationship",
+        "createdAt"
+      ]
+    },
+    "MemberPortal": {
+      "title": "MemberPortal",
+      "description": "Portal 1-baca untuk penilai berdasarkan hash SHA-256 kode 5 digit. Tidak berisi kode asli, email, nilai, atau komentar. Tidak boleh di-list oleh anggota.",
+      "type": "object",
+      "properties": {
+        "evaluatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Nomor WhatsApp anggota sendiri dalam format 628xx (opsional)."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "allowedAssignmentIds": {
+          "type": "array",
+          "description": "Daftar ID assignment yang sah untuk penilai ini (maks 200)."
+        },
+        "assignments": {
+          "type": "array",
+          "description": "Daftar rekan yang harus dinilai oleh penilai ini (maks 200)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "evaluatorId",
+        "evaluatorName",
+        "role",
+        "department",
+        "division",
+        "active",
+        "allowedAssignmentIds",
+        "assignments",
+        "updatedAt"
+      ]
+    },
+    "PortalProgress": {
+      "title": "PortalProgress",
+      "description": "Daftar assignmentId yang sudah dikirim oleh seorang penilai. Tidak menyimpan nilai maupun komentar.",
+      "type": "object",
+      "properties": {
+        "submittedIds": {
+          "type": "array",
+          "description": "Daftar assignmentId yang sudah dikirim (maks 200)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["submittedIds", "updatedAt"]
+    },
+    "AssessmentResponse": {
+      "title": "AssessmentResponse",
+      "description": "Jawaban penilaian satu pasangan (map answers dinamis untuk pertanyaan skala/teks serta kolom komentar). ID dokumen sama dengan assignmentId agar hanya bisa dikirim sekali.",
+      "type": "object",
+      "properties": {
+        "assignmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluatorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "evaluateeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "relationship": {
+          "type": "string",
+          "enum": ["Atasan", "Teman Sebaya", "Bawahan"]
+        },
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "answers": {
+          "type": "object",
+          "description": "Peta dinamis id pertanyaan ke nilai integer skala (1-5) atau string jawaban teks."
+        },
+        "q1": { "type": "integer" },
+        "q2": { "type": "integer" },
+        "q3": { "type": "integer" },
+        "q4": { "type": "integer" },
+        "q5": { "type": "integer" },
+        "q6": { "type": "integer" },
+        "q7": { "type": "integer" },
+        "q8": { "type": "integer" },
+        "q9": { "type": "integer" },
+        "q10": { "type": "integer" },
+        "q11": { "type": "integer" },
+        "q12": { "type": "integer" },
+        "comment": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 5000
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "assignmentId",
+        "evaluatorId",
+        "evaluateeId",
+        "relationship",
+        "codeHash",
+        "comment",
+        "submittedAt"
+      ]
+    },
+    "EmailLog": {
+      "title": "EmailLog",
+      "description": "Status pengiriman email kode unik per anggota pada periode berjalan. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["sent", "tidak terkirim", "failed"]
+        },
+        "sentTo": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["memberId", "status", "sentTo", "error", "updatedAt"]
+    },
+    "SiteCopy": {
+      "title": "SiteCopy",
+      "description": "Teks portal & label PDF raport yang dapat disunting admin (menu Teks & Identitas). Hanya admin yang dapat menulis.",
+      "type": "object",
+      "properties": {
+        "texts": {
+          "type": "object",
+          "description": "Peta key teks ke nilai kustom (maks 120 entri)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["texts", "updatedAt"]
+    },
+    "AttendanceEvent": {
+      "title": "AttendanceEvent",
+      "description": "Daftar event (Program atau Projek) pada suatu periode untuk pengelompokan Kehadiran & Keaktifan. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "enum": ["program", "projek"]
+        },
+        "order": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "type", "order", "createdAt", "updatedAt"]
+    },
+    "AttendanceMeeting": {
+      "title": "AttendanceMeeting",
+      "description": "Pertemuan/kegiatan Kehadiran & Keaktifan beserta nilai per peserta. Hanya pertemuan status selesai yang dihitung. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "order": {
+          "type": "integer"
+        },
+        "jenis": {
+          "type": "string",
+          "enum": ["event", "bersama", "dirman"]
+        },
+        "eventIds": {
+          "type": "array",
+          "description": "Daftar ID event terkait untuk pertemuan jenis event (maks 50)."
+        },
+        "sifat": {
+          "type": "string",
+          "enum": ["wajib", "tidak_wajib"]
+        },
+        "includeDirman": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draf", "selesai"]
+        },
+        "entries": {
+          "type": "object",
+          "description": "Peta memberId ke { attendance, activeness, present }."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "date",
+        "order",
+        "jenis",
+        "eventIds",
+        "sifat",
+        "includeDirman",
+        "status",
+        "entries",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{emailLower}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Daftar email panitia tambahan yang memiliki akses admin."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Pengaturan aplikasi global (dokumen `app` menunjuk periode aktif; dokumen `versions` menyimpan penanda versi cache teks, logo, tampilan, dan foto latar)."
+    },
+    "/site_copy/{docId}": {
+      "schema": { "$ref": "#/entities/SiteCopy" },
+      "description": "Dokumen `main` berisi teks kustom portal & PDF raport (baca publik, tulis khusus Admin)."
+    },
+    "/periods/{periodId}": {
+      "schema": { "$ref": "#/entities/Period" },
+      "description": "Metadata periode penilaian, status buka/tutup, tenggat, dan pertanyaan."
+    },
+    "/periods/{periodId}/admin_members/{memberId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Data pribadi anggota dan kode akses 5 digit (khusus Admin)."
+    },
+    "/periods/{periodId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Pasangan penilai-dinilai hasil impor pembagian.csv (khusus Admin)."
+    },
+    "/periods/{periodId}/member_portals/{codeHash}": {
+      "schema": { "$ref": "#/entities/MemberPortal" },
+      "description": "Portal 1-dokumen per penilai yang diakses dengan hash SHA-256 kode."
+    },
+    "/periods/{periodId}/portal_progress/{codeHash}": {
+      "schema": { "$ref": "#/entities/PortalProgress" },
+      "description": "Daftar ID assignment yang telah dikirim oleh penilai."
+    },
+    "/periods/{periodId}/responses/{assignmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentResponse" },
+      "description": "Hasil penilaian (12 skor + komentar). Tulis sekali, baca/hapus khusus Admin."
+    },
+    "/periods/{periodId}/email_logs/{memberId}": {
+      "schema": { "$ref": "#/entities/EmailLog" },
+      "description": "Catatan status pengiriman email kode unik per anggota (khusus Admin)."
+    },
+    "/periods/{periodId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/AttendanceEvent" },
+      "description": "Daftar event (Program & Projek) pada periode ini (khusus Admin)."
+    },
+    "/periods/{periodId}/meetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/AttendanceMeeting" },
+      "description": "Daftar pertemuan dan nilai Kehadiran & Keaktifan per peserta (khusus Admin)."
+    }
+  }
+}
