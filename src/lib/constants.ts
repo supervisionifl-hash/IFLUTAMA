@@ -1,6 +1,6 @@
 import { currentTermRaport, periodNameFor } from './termRaport';
 
-export const PRIMARY_ADMIN_EMAIL = 'supervisioniflmalang@gmail.com';
+export const PRIMARY_ADMIN_EMAIL = 'supervision.ifl@gmail.com';
 export const DEFAULT_PERIOD_ID = 'periode-1';
 const { startYear, no } = currentTermRaport();
 export const DEFAULT_PERIOD_NAME = periodNameFor(startYear, no);

@@ -41,7 +41,7 @@ service cloud.firestore {
 
     function isPrimaryAdmin() {
       return hasVerifiedEmail()
-        && request.auth.token.email.lower() == 'supervisioniflmalang@gmail.com';
+        && request.auth.token.email.lower() == 'supervision.ifl@gmail.com';
     }
 
     function isAdmin() {
