@@ -1035,3 +1035,28 @@ export async function batchUpsertAttendanceMeetings(
     handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/meetings`);
   }
 }
+
+export async function batchSaveMeetingEntries(
+  periodId: string,
+  updates: Array<{
+    meeting: AttendanceMeeting;
+    entries: Record<string, MeetingAttendanceEntry>;
+  }>
+): Promise<AttendanceMeeting[]> {
+  if (updates.length === 0) return loadAttendanceMeetings(periodId);
+  const ops: Array<(batch: WriteBatch) => void> = updates.map(({ meeting, entries }) => {
+    const cleanEntries = sanitizeMeetingEntries(entries, meeting.sifat);
+    return (batch) => {
+      batch.update(doc(db, 'periods', periodId, 'meetings', meeting.id), {
+        entries: cleanEntries,
+        updatedAt: serverTimestamp(),
+      });
+    };
+  });
+  try {
+    await commitBatched(ops);
+    return loadAttendanceMeetings(periodId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `periods/${periodId}/meetings`);
+  }
+}

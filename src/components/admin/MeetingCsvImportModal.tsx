@@ -17,15 +17,19 @@ import {
   sortMeetings,
 } from '../../lib/attendanceUtils';
 import {
+  buildEventAttendanceCsvTemplate,
+  parseAndValidateEventAttendanceCsv,
   parseAndValidateEventsCsv,
   parseAndValidateMeetingCsv,
   parseAndValidateMeetingsListCsv,
+  type EventAttendanceCsvPreview,
   type EventCsvPreview,
   type MeetingCsvPreview,
   type MeetingListCsvPreview,
 } from '../../lib/csvValidation';
 import { formatReadableError } from '../../lib/firebase';
 import {
+  batchSaveMeetingEntries,
   batchUpsertAttendanceEvents,
   batchUpsertAttendanceMeetings,
   saveMeetingEntries,
@@ -39,12 +43,13 @@ import type {
 import { downloadCsvFile } from '../../lib/utils';
 import { Modal } from '../Modal';
 
-export type MeetingCsvImportTab = 'presensi' | 'pertemuan' | 'event';
+export type MeetingCsvImportTab = 'presensi_event' | 'presensi' | 'pertemuan' | 'event';
 
 interface MeetingCsvImportModalProps {
   open: boolean;
   initialTab: MeetingCsvImportTab;
   initialMeetingId?: string | null;
+  initialScopeKey?: string | null;
   periodId: string;
   members: AdminMember[];
   events: AttendanceEvent[];
@@ -58,6 +63,7 @@ export function MeetingCsvImportModal({
   open,
   initialTab,
   initialMeetingId,
+  initialScopeKey,
   periodId,
   members,
   events,
@@ -73,11 +79,41 @@ export function MeetingCsvImportModal({
     [sortedEvents]
   );
 
+  // Scopes for Presensi per Event: every Program/Projek event + Bersama + Dirman
+  const scopeOptions = useMemo(() => {
+    const opts: Array<{ key: string; label: string; group: string; meetings: AttendanceMeeting[] }> = [];
+    for (const ev of sortedEvents) {
+      opts.push({
+        key: `event:${ev.id}`,
+        label: ev.name,
+        group: ev.type === 'program' ? 'Program' : 'Projek',
+        meetings: sortedMeetings.filter(
+          (mt) => mt.jenis === 'event' && (mt.eventIds ?? []).includes(ev.id)
+        ),
+      });
+    }
+    opts.push({
+      key: 'bersama',
+      label: 'Event Bersama (Semua Staf)',
+      group: 'Umum',
+      meetings: sortedMeetings.filter((mt) => mt.jenis === 'bersama'),
+    });
+    opts.push({
+      key: 'dirman',
+      label: 'Direktur & Manajer (Dirman)',
+      group: 'Umum',
+      meetings: sortedMeetings.filter((mt) => mt.jenis === 'dirman'),
+    });
+    return opts;
+  }, [sortedEvents, sortedMeetings]);
+
   const [tab, setTab] = useState<MeetingCsvImportTab>(initialTab);
   const [selectedMeetingId, setSelectedMeetingId] = useState<string>('');
+  const [selectedScopeKey, setSelectedScopeKey] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [eventAttPreview, setEventAttPreview] = useState<EventAttendanceCsvPreview | null>(null);
   const [attPreview, setAttPreview] = useState<MeetingCsvPreview | null>(null);
   const [meetingPreview, setMeetingPreview] = useState<MeetingListCsvPreview | null>(null);
   const [eventPreview, setEventPreview] = useState<EventCsvPreview | null>(null);
@@ -86,6 +122,7 @@ export function MeetingCsvImportModal({
     if (!open) return;
     setTab(initialTab);
     setErrorMsg(null);
+    setEventAttPreview(null);
     setAttPreview(null);
     setMeetingPreview(null);
     setEventPreview(null);
@@ -98,7 +135,30 @@ export function MeetingCsvImportModal({
     } else {
       setSelectedMeetingId('');
     }
-  }, [open, initialTab, initialMeetingId, sortedMeetings]);
+    if (initialScopeKey && scopeOptions.some((s) => s.key === initialScopeKey)) {
+      setSelectedScopeKey(initialScopeKey);
+    } else if (scopeOptions.length > 0) {
+      const firstWithMt = scopeOptions.find((s) => s.meetings.length > 0) ?? scopeOptions[0];
+      setSelectedScopeKey((prev) =>
+        prev && scopeOptions.some((s) => s.key === prev) ? prev : firstWithMt.key
+      );
+    } else {
+      setSelectedScopeKey('');
+    }
+  }, [open, initialTab, initialMeetingId, initialScopeKey, sortedMeetings, scopeOptions]);
+
+  const selectedScope = useMemo(
+    () => scopeOptions.find((s) => s.key === selectedScopeKey) ?? null,
+    [scopeOptions, selectedScopeKey]
+  );
+
+  const selectedScopeTemplate = useMemo(
+    () =>
+      selectedScope
+        ? buildEventAttendanceCsvTemplate(selectedScope.meetings, members)
+        : null,
+    [selectedScope, members]
+  );
 
   const selectedMeeting = useMemo(
     () => sortedMeetings.find((m) => m.id === selectedMeetingId) ?? null,
@@ -212,7 +272,45 @@ export function MeetingCsvImportModal({
     );
   };
 
+  const handleDownloadEventAttendanceTemplate = () => {
+    if (!selectedScope || !selectedScopeTemplate) return;
+    if (selectedScope.meetings.length === 0) {
+      onNotify('error', `Belum ada pertemuan di "${selectedScope.label}".`);
+      return;
+    }
+    const safeFile =
+      selectedScope.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'event';
+    downloadCsvFile(
+      `presensi-event-${safeFile}.csv`,
+      selectedScopeTemplate.headers,
+      selectedScopeTemplate.rows
+    );
+    onNotify(
+      'success',
+      `Template CSV "${selectedScope.label}" (${selectedScope.meetings.length} pertemuan, ${selectedScopeTemplate.participantCount} peserta) diunduh.`
+    );
+  };
+
   // --- File Handlers ---
+  const handleEventAttendanceFile = (e: ChangeEvent<HTMLInputElement>) => {
+    if (!selectedScope) return;
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setErrorMsg(null);
+      setEventAttPreview(
+        parseAndValidateEventAttendanceCsv(
+          String(reader.result ?? ''),
+          selectedScope.meetings,
+          members
+        )
+      );
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
   const handleEventFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -348,6 +446,70 @@ export function MeetingCsvImportModal({
     }
   };
 
+  const handleSaveEventAttendance = async () => {
+    if (!selectedScope || !eventAttPreview) return;
+    const valid = eventAttPreview.rows.filter((r) => r.errors.length === 0 && r.memberId);
+    if (valid.length === 0) {
+      setErrorMsg('Tidak ada baris presensi event valid untuk disimpan.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const updates: Array<{
+        meeting: AttendanceMeeting;
+        entries: Record<string, MeetingAttendanceEntry>;
+      }> = [];
+
+      for (const col of eventAttPreview.columns) {
+        const mt = selectedScope.meetings.find((m) => m.id === col.meetingId);
+        if (!mt) continue;
+        const nextEntries: Record<string, MeetingAttendanceEntry> = { ...(mt.entries ?? {}) };
+        let touched = false;
+        for (const row of valid) {
+          const mid = row.memberId!;
+          const cell = row.cells[col.meetingId];
+          if (!cell || !cell.isParticipant || cell.skipped) continue;
+          const prev = nextEntries[mid];
+          if (col.sifat === 'wajib') {
+            nextEntries[mid] = {
+              attendance: col.attendanceColIdx !== -1 ? cell.attendance : (prev?.attendance ?? null),
+              activeness: col.activenessColIdx !== -1 ? cell.activeness : (prev?.activeness ?? null),
+              present: null,
+            };
+          } else {
+            nextEntries[mid] = {
+              attendance: null,
+              activeness: null,
+              present: cell.present === true,
+            };
+          }
+          touched = true;
+        }
+        if (touched) {
+          updates.push({ meeting: mt, entries: nextEntries });
+        }
+      }
+
+      const nextMeetings = await batchSaveMeetingEntries(periodId, updates);
+      onDataChanged({ meetings: nextMeetings });
+      setEventAttPreview(null);
+      onNotify(
+        'success',
+        `${valid.length} peserta berhasil diimpor ke ${updates.length} pertemuan pada "${selectedScope.label}".`
+      );
+    } catch (err) {
+      const msg = formatReadableError(err);
+      setErrorMsg(msg);
+      onNotify('error', msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const validEventAttCount = eventAttPreview
+    ? eventAttPreview.rows.filter((r) => r.errors.length === 0 && r.memberId).length
+    : 0;
   const validAttCount = attPreview ? attPreview.rows.filter((r) => r.errors.length === 0 && r.memberId).length : 0;
   const validMeetingCount = meetingPreview ? meetingPreview.rows.filter((r) => r.errors.length === 0).length : 0;
   const validEventCount = eventPreview ? eventPreview.rows.filter((r) => r.errors.length === 0).length : 0;
@@ -357,7 +519,7 @@ export function MeetingCsvImportModal({
       open={open}
       onClose={onClose}
       title="Impor CSV Pertemuan & Kehadiran"
-      subtitle="Impor presensi per pertemuan, daftar pertemuan massal, atau daftar event (Program & Projek)."
+      subtitle="Impor presensi sekaligus per event, per pertemuan, daftar pertemuan massal, atau daftar event."
       size="4xl"
       busy={busy}
       footer={
@@ -374,6 +536,16 @@ export function MeetingCsvImportModal({
             >
               Tutup
             </button>
+            {tab === 'presensi_event' && eventAttPreview && !eventAttPreview.headerError && (
+              <button
+                type="button"
+                disabled={busy || validEventAttCount === 0}
+                onClick={handleSaveEventAttendance}
+                className="ios-btn ios-btn-primary min-h-[40px]"
+              >
+                {busy ? 'Menyimpan...' : `Simpan ${validEventAttCount} Peserta Valid`}
+              </button>
+            )}
             {tab === 'presensi' && attPreview && !attPreview.headerError && (
               <button
                 type="button"
@@ -413,6 +585,7 @@ export function MeetingCsvImportModal({
         <div className="flex flex-wrap gap-2 border-b border-[#E2E8F0] pb-3">
           {(
             [
+              { key: 'presensi_event', label: 'Presensi per Event', icon: FileSpreadsheet },
               { key: 'presensi', label: 'Presensi per Pertemuan', icon: Users },
               { key: 'pertemuan', label: 'Daftar Pertemuan', icon: Calendar },
               { key: 'event', label: 'Daftar Event', icon: ListChecks },
@@ -442,6 +615,200 @@ export function MeetingCsvImportModal({
           <div className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-semibold text-[#B91C1C] flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* === TAB 0: PRESENSI PER EVENT (MATRIX SEMUA PERTEMUAN) === */}
+        {tab === 'presensi_event' && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#0F2544] mb-1">
+                  Pilih Event / Kelompok
+                </label>
+                <select
+                  value={selectedScopeKey}
+                  onChange={(e) => {
+                    setSelectedScopeKey(e.target.value);
+                    setEventAttPreview(null);
+                    setErrorMsg(null);
+                  }}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-sm"
+                >
+                  {(['Program', 'Projek', 'Umum'] as const).map((grp) => {
+                    const items = scopeOptions.filter((o) => o.group === grp);
+                    if (items.length === 0) return null;
+                    return (
+                      <optgroup key={grp} label={grp}>
+                        {items.map((opt) => (
+                          <option key={opt.key} value={opt.key}>
+                            {opt.label} ({opt.meetings.length} pertemuan)
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {selectedScope && selectedScope.meetings.length === 0 ? (
+                <div className="p-3 rounded-lg bg-white border border-[#E2E8F0] text-xs text-[#64748B] flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Belum ada pertemuan untuk <strong>{selectedScope.label}</strong>. Tambah pertemuan terlebih dahulu agar template kolom dapat dibuat.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('pertemuan')}
+                    className="min-h-[32px] px-3 rounded-lg bg-[#0D9488] text-white font-semibold cursor-pointer"
+                  >
+                    Impor Daftar Pertemuan
+                  </button>
+                </div>
+              ) : selectedScope && selectedScopeTemplate ? (
+                <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+                  <div className="text-xs text-[#475569] space-y-1 max-w-xl">
+                    <p>
+                      Mencakup <strong>{selectedScope.meetings.length} pertemuan</strong> dan{' '}
+                      <strong>{selectedScopeTemplate.participantCount} peserta unik</strong> (nilai yang sudah tersimpan ikut terisi di template).
+                    </p>
+                    <p className="text-[11px] text-[#64748B]">
+                      Satu baris per anggota dengan kolom per pertemuan: <span className="font-mono">Nama Pertemuan | Kehadiran</span> &amp; <span className="font-mono">| Keaktifan</span> (wajib, kosong = 0*), atau <span className="font-mono">| Hadir</span> (tidak wajib, isi &quot;ya&quot;/kosong). Sel non-peserta bertanda <span className="font-mono">-</span> dan dilewati otomatis.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadEventAttendanceTemplate}
+                      className="min-h-[38px] px-3 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F2544] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Unduh Template Event</span>
+                    </button>
+                    <label className="min-h-[38px] px-3.5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Pilih File CSV Event</span>
+                      <input
+                        type="file"
+                        accept=".csv,text/csv"
+                        className="hidden"
+                        onChange={handleEventAttendanceFile}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {eventAttPreview && selectedScope && (
+              <div className="p-3.5 rounded-xl border border-[#0D9488]/40 bg-[#ECFDF9]/40 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-[#0F2544]">
+                      Pratinjau Presensi Event · {selectedScope.label}
+                    </p>
+                    {!eventAttPreview.headerError && (
+                      <p className="text-xs text-[#334E68]">
+                        {eventAttPreview.matchedMeetingsCount} dari {selectedScope.meetings.length} pertemuan cocok ·{' '}
+                        {validEventAttCount} peserta valid · {eventAttPreview.errorCount} error ·{' '}
+                        {eventAttPreview.warningCount} peringatan
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEventAttPreview(null)}
+                    className="min-h-[32px] px-3 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold cursor-pointer"
+                  >
+                    Bersihkan
+                  </button>
+                </div>
+
+                {eventAttPreview.headerError ? (
+                  <p className="text-xs font-semibold text-[#B91C1C]">{eventAttPreview.headerError}</p>
+                ) : (
+                  <div className="overflow-x-auto max-h-72 bg-white rounded-lg border border-[#DCE3EC]">
+                    <table className="w-full text-left text-xs border-collapse whitespace-nowrap">
+                      <thead className="bg-[#F8FAFC] sticky top-0 border-b border-[#DCE3EC] z-10">
+                        <tr>
+                          <th className="py-2 px-2.5">Baris</th>
+                          <th className="py-2 px-2.5">Kode</th>
+                          <th className="py-2 px-2.5">Nama</th>
+                          {eventAttPreview.columns.map((col) => (
+                            <th key={col.meetingId} className="py-2 px-2.5 text-center border-l border-[#E2E8F0]">
+                              <div className="font-semibold text-[#0F2544]">{col.meetingName}</div>
+                              <div className="text-[10px] font-normal text-[#64748B]">
+                                {col.sifat === 'wajib' ? 'Hadir / Aktif' : 'Hadir'}
+                              </div>
+                            </th>
+                          ))}
+                          <th className="py-2 px-2.5 border-l border-[#E2E8F0]">Validasi</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EDF2F7]">
+                        {eventAttPreview.rows.map((r) => (
+                          <tr key={r.rowIndex} className={r.errors.length > 0 ? 'bg-[#FEF2F2]/70' : ''}>
+                            <td className="py-1.5 px-2.5 font-mono">{r.rowIndex}</td>
+                            <td className="py-1.5 px-2.5 font-mono">{r.kode}</td>
+                            <td className="py-1.5 px-2.5 font-medium text-[#0F2544]">{r.nama}</td>
+                            {eventAttPreview.columns.map((col) => {
+                              const cell = r.cells[col.meetingId];
+                              if (!cell || cell.skipped) {
+                                return (
+                                  <td
+                                    key={col.meetingId}
+                                    className="py-1.5 px-2.5 text-center text-[#94A3B8] border-l border-[#EDF2F7]"
+                                  >
+                                    -
+                                  </td>
+                                );
+                              }
+                              if (col.sifat === 'wajib') {
+                                const attText = cell.attendance !== null ? String(cell.attendance) : '0*';
+                                const actText = cell.activeness !== null ? String(cell.activeness) : '0*';
+                                return (
+                                  <td
+                                    key={col.meetingId}
+                                    className="py-1.5 px-2.5 text-center font-mono border-l border-[#EDF2F7]"
+                                  >
+                                    {attText} / {actText}
+                                  </td>
+                                );
+                              }
+                              return (
+                                <td
+                                  key={col.meetingId}
+                                  className="py-1.5 px-2.5 text-center border-l border-[#EDF2F7]"
+                                >
+                                  {cell.present === true ? 'Ya' : cell.present === false ? '-' : 'Invalid'}
+                                </td>
+                              );
+                            })}
+                            <td className="py-1.5 px-2.5 border-l border-[#EDF2F7] whitespace-normal min-w-[180px]">
+                              {r.errors.length > 0 ? (
+                                <span className="text-[#B91C1C] font-medium inline-flex items-center gap-1">
+                                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                  {r.errors.join(' ')}
+                                </span>
+                              ) : r.warnings.length > 0 ? (
+                                <span className="text-[#B45309] inline-flex items-center gap-1">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  {r.warnings.join(' ')}
+                                </span>
+                              ) : (
+                                <span className="text-[#0F766E] inline-flex items-center gap-1 font-medium">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  Siap
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

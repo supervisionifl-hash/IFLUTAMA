@@ -526,3 +526,37 @@ export interface ParsedMeetingListCsvRow {
   errors: string[];
   warnings: string[];
 }
+
+export interface EventAttendanceCsvColumn {
+  meetingId: string;
+  meetingName: string;
+  sifat: MeetingRequirement;
+  attendanceHeader?: string;
+  activenessHeader?: string;
+  presentHeader?: string;
+  attendanceColIdx: number;
+  activenessColIdx: number;
+  presentColIdx: number;
+}
+
+export interface EventAttendanceCsvCell {
+  meetingId: string;
+  isParticipant: boolean;
+  skipped: boolean;
+  rawAtt: string;
+  rawAct: string;
+  rawHadir: string;
+  attendance: number | null;
+  activeness: number | null;
+  present: boolean | null;
+}
+
+export interface ParsedEventAttendanceCsvRow {
+  rowIndex: number;
+  kode: string;
+  nama: string;
+  memberId?: string;
+  cells: Record<string, EventAttendanceCsvCell>;
+  errors: string[];
+  warnings: string[];
+}

@@ -151,12 +151,18 @@ export function AdminMeetingsSubTab({
 
   // --- Unified Impor CSV Menu Modal State ---
   const [showCsvImportModal, setShowCsvImportModal] = useState(false);
-  const [csvImportTab, setCsvImportTab] = useState<MeetingCsvImportTab>('pertemuan');
+  const [csvImportTab, setCsvImportTab] = useState<MeetingCsvImportTab>('presensi_event');
   const [csvImportMeetingId, setCsvImportMeetingId] = useState<string | null>(null);
+  const [csvImportScopeKey, setCsvImportScopeKey] = useState<string | null>(null);
 
-  const openCsvImportMenu = (tab: MeetingCsvImportTab, meetingId?: string) => {
+  const openCsvImportMenu = (
+    tab: MeetingCsvImportTab,
+    meetingId?: string,
+    scopeKey?: string
+  ) => {
     setCsvImportTab(tab);
     setCsvImportMeetingId(meetingId ?? null);
+    setCsvImportScopeKey(scopeKey ?? null);
     setShowCsvImportModal(true);
   };
 
@@ -737,6 +743,16 @@ export function AdminMeetingsSubTab({
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
+                                onClick={() =>
+                                  openCsvImportMenu('presensi_event', undefined, `event:${ev.id}`)
+                                }
+                                className="w-7 h-7 rounded-md border border-[#0D9488]/50 bg-[#ECFDF9] inline-flex items-center justify-center text-[#0B6B63] hover:bg-[#CCFBF1] cursor-pointer"
+                                title={`Impor CSV presensi untuk event ${ev.name}`}
+                              >
+                                <Upload className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 disabled={idx === 0}
                                 onClick={() => handleMoveEvent(ev, -1)}
                                 className="w-7 h-7 rounded-md border border-[#E2E8F0] inline-flex items-center justify-center text-[#4A607A] hover:bg-[#F8FAFC] disabled:opacity-30 cursor-pointer"
@@ -799,7 +815,9 @@ export function AdminMeetingsSubTab({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => openCsvImportMenu(sortedMeetings.length > 0 ? 'presensi' : 'pertemuan')}
+              onClick={() =>
+                openCsvImportMenu(sortedMeetings.length > 0 ? 'presensi_event' : 'pertemuan')
+              }
               className="min-h-[40px] px-3.5 rounded-xl border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Upload className="w-4 h-4" />
@@ -826,17 +844,29 @@ export function AdminMeetingsSubTab({
                   </h4>
                   <p className="text-[11px] text-[#64748B]">{grp.subtitle}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openAddMeeting(
-                      grp.key === 'bersama' ? 'bersama' : grp.key === 'dirman' ? 'dirman' : 'event'
-                    )
-                  }
-                  className="text-xs font-semibold text-[#0D9488] hover:underline cursor-pointer"
-                >
-                  + Tambah di {grp.title}
-                </button>
+                <div className="flex items-center gap-3">
+                  {(grp.key === 'bersama' || grp.key === 'dirman') && grp.items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openCsvImportMenu('presensi_event', undefined, grp.key)}
+                      className="text-xs font-semibold text-[#0F2544] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Impor CSV</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAddMeeting(
+                        grp.key === 'bersama' ? 'bersama' : grp.key === 'dirman' ? 'dirman' : 'event'
+                      )
+                    }
+                    className="text-xs font-semibold text-[#0D9488] hover:underline cursor-pointer"
+                  >
+                    + Tambah di {grp.title}
+                  </button>
+                </div>
               </div>
               {grp.items.length === 0 ? (
                 <div className="px-4 py-5 text-xs text-[#64748B] italic">
@@ -1589,6 +1619,7 @@ export function AdminMeetingsSubTab({
         open={showCsvImportModal}
         initialTab={csvImportTab}
         initialMeetingId={csvImportMeetingId}
+        initialScopeKey={csvImportScopeKey}
         periodId={periodId}
         members={members}
         events={sortedEvents}

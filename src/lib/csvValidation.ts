@@ -8,10 +8,13 @@ import type {
   AttendanceEvent,
   AttendanceEventType,
   AttendanceMeeting,
+  EventAttendanceCsvCell,
+  EventAttendanceCsvColumn,
   MeetingRequirement,
   MeetingStatus,
   MeetingType,
   ParsedAssignmentRow,
+  ParsedEventAttendanceCsvRow,
   ParsedEventCsvRow,
   ParsedMeetingCsvRow,
   ParsedMeetingListCsvRow,
@@ -851,5 +854,400 @@ export function parseAndValidateMeetingsListCsv(
   });
 
   return { rows: parsed, errorCount, warningCount, headerError: null };
+}
+
+export interface EventAttendanceCsvPreview {
+  columns: EventAttendanceCsvColumn[];
+  rows: ParsedEventAttendanceCsvRow[];
+  errorCount: number;
+  warningCount: number;
+  matchedMeetingsCount: number;
+  headerError: string | null;
+}
+
+function normalizeHeaderToken(raw: string): string {
+  return raw.toLowerCase().trim().replace(/\s+/g, '_');
+}
+
+export function getDisambiguatedMeetingLabels(meetings: AttendanceMeeting[]): Map<string, string> {
+  const counts = new Map<string, number>();
+  for (const mt of meetings) {
+    const k = mt.name.trim().toLowerCase();
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const seenIdx = new Map<string, number>();
+  const labels = new Map<string, string>();
+  for (const mt of meetings) {
+    const clean = mt.name.trim();
+    const k = clean.toLowerCase();
+    if ((counts.get(k) ?? 0) > 1) {
+      const n = (seenIdx.get(k) ?? 0) + 1;
+      seenIdx.set(k, n);
+      labels.set(mt.id, `${clean} (#${mt.order || n})`);
+    } else {
+      labels.set(mt.id, clean);
+    }
+  }
+  // Ensure uniqueness even if order numbers also collide
+  const used = new Map<string, number>();
+  for (const mt of meetings) {
+    const cur = labels.get(mt.id) ?? mt.name.trim();
+    const key = cur.toLowerCase();
+    const prev = used.get(key) ?? 0;
+    if (prev > 0) {
+      labels.set(mt.id, `${cur} (${mt.id.slice(-4)})`);
+    }
+    used.set(key, prev + 1);
+  }
+  return labels;
+}
+
+export function buildEventAttendanceCsvTemplate(
+  scopeMeetings: AttendanceMeeting[],
+  allMembers: AdminMember[]
+): { headers: string[]; rows: (string | number | boolean)[][]; participantCount: number } {
+  const labels = getDisambiguatedMeetingLabels(scopeMeetings);
+  const headers: string[] = ['kode', 'nama'];
+  const meetingParticipantSets = new Map<string, Set<string>>();
+  const unionMembersMap = new Map<string, AdminMember>();
+
+  for (const mt of scopeMeetings) {
+    const label = labels.get(mt.id) ?? mt.name.trim();
+    if (mt.sifat === 'wajib') {
+      headers.push(`${label} | Kehadiran`);
+      headers.push(`${label} | Keaktifan`);
+    } else {
+      headers.push(`${label} | Hadir`);
+    }
+    const pts = getMeetingParticipants(allMembers, mt);
+    meetingParticipantSets.set(mt.id, new Set(pts.map((p) => p.id)));
+    for (const p of pts) {
+      unionMembersMap.set(p.id, p);
+    }
+  }
+
+  const unionMembers = Array.from(unionMembersMap.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'id')
+  );
+
+  const rows: (string | number | boolean)[][] = unionMembers.map((m) => {
+    const r: (string | number | boolean)[] = [m.code, m.name];
+    for (const mt of scopeMeetings) {
+      const isParticipant = meetingParticipantSets.get(mt.id)?.has(m.id) ?? false;
+      if (!isParticipant) {
+        if (mt.sifat === 'wajib') {
+          r.push('-', '-');
+        } else {
+          r.push('-');
+        }
+        continue;
+      }
+      const entry = mt.entries?.[m.id];
+      if (mt.sifat === 'wajib') {
+        r.push(
+          entry?.attendance !== null && entry?.attendance !== undefined ? entry.attendance : '',
+          entry?.activeness !== null && entry?.activeness !== undefined ? entry.activeness : ''
+        );
+      } else {
+        r.push(entry?.present === true ? 'ya' : '');
+      }
+    }
+    return r;
+  });
+
+  return { headers, rows, participantCount: unionMembers.length };
+}
+
+function findMeetingColumnIndex(
+  headers: string[],
+  label: string,
+  suffix: 'kehadiran' | 'keaktifan' | 'hadir'
+): number {
+  const candidates = [
+    `${label} | ${suffix}`,
+    `${label}|${suffix}`,
+    `${label} - ${suffix}`,
+    `${label}-${suffix}`,
+    `${label} [${suffix}]`,
+    `${label} (${suffix})`,
+    `${label}_${suffix}`,
+  ].map(normalizeHeaderToken);
+
+  for (const cand of candidates) {
+    const idx = headers.indexOf(cand);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+export function parseAndValidateEventAttendanceCsv(
+  rawText: string,
+  scopeMeetings: AttendanceMeeting[],
+  allMembers: AdminMember[]
+): EventAttendanceCsvPreview {
+  const { headers, rows } = parseCsvMatrix(rawText);
+  if (headers.length === 0) {
+    return {
+      columns: [],
+      rows: [],
+      errorCount: 0,
+      warningCount: 0,
+      matchedMeetingsCount: 0,
+      headerError: 'File CSV kosong atau tidak dapat dibaca.',
+    };
+  }
+
+  const hasKode = headers.some((h) => ['kode', 'kode_unik', 'kode unik', 'code'].includes(h));
+  if (!hasKode) {
+    return {
+      columns: [],
+      rows: [],
+      errorCount: 1,
+      warningCount: 0,
+      matchedMeetingsCount: 0,
+      headerError: 'Header wajib memuat kolom "kode". Unduh template CSV event terlebih dahulu.',
+    };
+  }
+
+  if (scopeMeetings.length === 0) {
+    return {
+      columns: [],
+      rows: [],
+      errorCount: 1,
+      warningCount: 0,
+      matchedMeetingsCount: 0,
+      headerError: 'Event ini belum memiliki pertemuan. Tambahkan pertemuan terlebih dahulu.',
+    };
+  }
+
+  const labels = getDisambiguatedMeetingLabels(scopeMeetings);
+  const columns: EventAttendanceCsvColumn[] = [];
+  let matchedMeetingsCount = 0;
+
+  for (const mt of scopeMeetings) {
+    const label = labels.get(mt.id) ?? mt.name.trim();
+    const rawName = mt.name.trim();
+    if (mt.sifat === 'wajib') {
+      let attIdx = findMeetingColumnIndex(headers, label, 'kehadiran');
+      if (attIdx === -1 && label !== rawName) {
+        attIdx = findMeetingColumnIndex(headers, rawName, 'kehadiran');
+      }
+      let actIdx = findMeetingColumnIndex(headers, label, 'keaktifan');
+      if (actIdx === -1 && label !== rawName) {
+        actIdx = findMeetingColumnIndex(headers, rawName, 'keaktifan');
+      }
+      if (attIdx !== -1 || actIdx !== -1) {
+        matchedMeetingsCount++;
+        columns.push({
+          meetingId: mt.id,
+          meetingName: label,
+          sifat: 'wajib',
+          attendanceHeader: attIdx !== -1 ? headers[attIdx] : undefined,
+          activenessHeader: actIdx !== -1 ? headers[actIdx] : undefined,
+          attendanceColIdx: attIdx,
+          activenessColIdx: actIdx,
+          presentColIdx: -1,
+        });
+      }
+    } else {
+      let presentIdx = findMeetingColumnIndex(headers, label, 'hadir');
+      if (presentIdx === -1 && label !== rawName) {
+        presentIdx = findMeetingColumnIndex(headers, rawName, 'hadir');
+      }
+      if (presentIdx !== -1) {
+        matchedMeetingsCount++;
+        columns.push({
+          meetingId: mt.id,
+          meetingName: label,
+          sifat: 'tidak_wajib',
+          presentHeader: headers[presentIdx],
+          attendanceColIdx: -1,
+          activenessColIdx: -1,
+          presentColIdx: presentIdx,
+        });
+      }
+    }
+  }
+
+  if (matchedMeetingsCount === 0) {
+    return {
+      columns: [],
+      rows: [],
+      errorCount: 1,
+      warningCount: 0,
+      matchedMeetingsCount: 0,
+      headerError:
+        'Tidak ada kolom pertemuan yang cocok dengan event ini. Unduh template CSV event agar nama header sesuai (format: "Nama Pertemuan | Kehadiran", "Nama Pertemuan | Keaktifan", atau "Nama Pertemuan | Hadir").',
+    };
+  }
+
+  const memberByCode = new Map<string, AdminMember>();
+  for (const m of allMembers) {
+    memberByCode.set(normalizeCodeString(m.code), m);
+  }
+  const participantSets = new Map<string, Set<string>>();
+  for (const mt of scopeMeetings) {
+    participantSets.set(mt.id, new Set(getMeetingParticipants(allMembers, mt).map((p) => p.id)));
+  }
+
+  const seenCodes = new Map<string, number>();
+  const parsed: ParsedEventAttendanceCsvRow[] = [];
+  let errorCount = 0;
+  let warningCount = 0;
+
+  rows.forEach((row, idx) => {
+    const rowIndex = idx + 2;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    const rawCode = pickColumn(row, headers, ['kode', 'kode_unik', 'kode unik', 'code']);
+    const kode = normalizeCodeString(rawCode);
+    const nama = pickColumn(row, headers, ['nama', 'nama_lengkap', 'name']).trim();
+
+    if (!kode) {
+      errors.push('Kolom kode wajib diisi.');
+    } else if (!isValid5DigitCode(kode)) {
+      errors.push(`Kode "${rawCode.trim()}" harus 5 digit angka.`);
+    }
+
+    const member = kode ? memberByCode.get(kode) : undefined;
+    if (kode && isValid5DigitCode(kode)) {
+      if (seenCodes.has(kode)) {
+        errors.push(`Kode ${kode} duplikat dengan baris ${seenCodes.get(kode)}.`);
+      } else {
+        seenCodes.set(kode, rowIndex);
+      }
+      if (!member) {
+        errors.push(`Kode ${kode} tidak ditemukan di daftar anggota periode ini.`);
+      }
+    }
+
+    const cells: Record<string, EventAttendanceCsvCell> = {};
+    let isParticipantInAny = false;
+
+    for (const col of columns) {
+      const isParticipant = member ? (participantSets.get(col.meetingId)?.has(member.id) ?? false) : false;
+      if (isParticipant) isParticipantInAny = true;
+
+      if (col.sifat === 'wajib') {
+        const rawAtt = col.attendanceColIdx !== -1 ? (row[col.attendanceColIdx] ?? '').trim() : '';
+        const rawAct = col.activenessColIdx !== -1 ? (row[col.activenessColIdx] ?? '').trim() : '';
+        const isDashAtt = rawAtt === '-' || rawAtt === '—';
+        const isDashAct = rawAct === '-' || rawAct === '—';
+
+        if (!isParticipant) {
+          if ((rawAtt !== '' && !isDashAtt) || (rawAct !== '' && !isDashAct)) {
+            errors.push(`${col.meetingName}: bukan peserta pertemuan ini (kosongkan atau isi "-").`);
+          }
+          cells[col.meetingId] = {
+            meetingId: col.meetingId,
+            isParticipant: false,
+            skipped: true,
+            rawAtt,
+            rawAct,
+            rawHadir: '',
+            attendance: null,
+            activeness: null,
+            present: null,
+          };
+          continue;
+        }
+
+        const pAtt = isDashAtt ? { value: null, error: null } : parseScoreCell(rawAtt);
+        const pAct = isDashAct ? { value: null, error: null } : parseScoreCell(rawAct);
+        if (pAtt.error) errors.push(`${col.meetingName} (Kehadiran): ${pAtt.error}`);
+        if (pAct.error) errors.push(`${col.meetingName} (Keaktifan): ${pAct.error}`);
+
+        if (col.attendanceColIdx !== -1 && !pAtt.error && pAtt.value === null) {
+          warnings.push(`${col.meetingName}: Kehadiran kosong (dihitung 0*).`);
+        }
+        if (col.activenessColIdx !== -1 && !pAct.error && pAct.value === null) {
+          warnings.push(`${col.meetingName}: Keaktifan kosong (dihitung 0*).`);
+        }
+
+        cells[col.meetingId] = {
+          meetingId: col.meetingId,
+          isParticipant: true,
+          skipped: false,
+          rawAtt,
+          rawAct,
+          rawHadir: '',
+          attendance: pAtt.value,
+          activeness: pAct.value,
+          present: null,
+        };
+      } else {
+        const rawHadir = col.presentColIdx !== -1 ? (row[col.presentColIdx] ?? '').trim() : '';
+        const isDash = rawHadir === '-' || rawHadir === '—';
+
+        if (!isParticipant) {
+          if (rawHadir !== '' && !isDash) {
+            errors.push(`${col.meetingName}: bukan peserta pertemuan ini (kosongkan atau isi "-").`);
+          }
+          cells[col.meetingId] = {
+            meetingId: col.meetingId,
+            isParticipant: false,
+            skipped: true,
+            rawAtt: '',
+            rawAct: '',
+            rawHadir,
+            attendance: null,
+            activeness: null,
+            present: null,
+          };
+          continue;
+        }
+
+        const lower = rawHadir.toLowerCase();
+        let present: boolean | null = false;
+        if (lower === '' || isDash) {
+          present = false;
+        } else if (lower === 'ya') {
+          present = true;
+        } else {
+          errors.push(`${col.meetingName}: kolom "Hadir" hanya boleh diisi "ya" atau kosong (ditemukan "${rawHadir}").`);
+          present = null;
+        }
+
+        cells[col.meetingId] = {
+          meetingId: col.meetingId,
+          isParticipant: true,
+          skipped: false,
+          rawAtt: '',
+          rawAct: '',
+          rawHadir,
+          attendance: null,
+          activeness: null,
+          present,
+        };
+      }
+    }
+
+    if (member && !isParticipantInAny) {
+      errors.push(`${member.name} (${kode}) bukan peserta di pertemuan mana pun pada event ini.`);
+    }
+
+    if (errors.length > 0) errorCount++;
+    if (warnings.length > 0) warningCount++;
+
+    parsed.push({
+      rowIndex,
+      kode,
+      nama: member?.name || nama,
+      memberId: member?.id,
+      cells,
+      errors,
+      warnings,
+    });
+  });
+
+  return {
+    columns,
+    rows: parsed,
+    errorCount,
+    warningCount,
+    matchedMeetingsCount,
+    headerError: null,
+  };
 }
 
