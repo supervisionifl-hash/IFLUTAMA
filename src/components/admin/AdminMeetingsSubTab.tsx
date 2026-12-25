@@ -51,6 +51,7 @@ import type {
 import { downloadCsvFile } from '../../lib/utils';
 import { ConfirmModal } from '../ConfirmModal';
 import { Modal } from '../Modal';
+import { MeetingCsvImportModal, type MeetingCsvImportTab } from './MeetingCsvImportModal';
 
 interface AdminMeetingsSubTabProps {
   periodId: string;
@@ -147,6 +148,17 @@ export function AdminMeetingsSubTab({
   const [csvPreview, setCsvPreview] = useState<MeetingCsvPreview | null>(null);
   const [savingCsv, setSavingCsv] = useState(false);
   const [csvError, setCsvError] = useState<string | null>(null);
+
+  // --- Unified Impor CSV Menu Modal State ---
+  const [showCsvImportModal, setShowCsvImportModal] = useState(false);
+  const [csvImportTab, setCsvImportTab] = useState<MeetingCsvImportTab>('pertemuan');
+  const [csvImportMeetingId, setCsvImportMeetingId] = useState<string | null>(null);
+
+  const openCsvImportMenu = (tab: MeetingCsvImportTab, meetingId?: string) => {
+    setCsvImportTab(tab);
+    setCsvImportMeetingId(meetingId ?? null);
+    setShowCsvImportModal(true);
+  };
 
   const openEntryModal = (mt: AttendanceMeeting) => {
     const participants = getMeetingParticipants(members, mt);
@@ -660,6 +672,14 @@ export function AdminMeetingsSubTab({
             )}
             <button
               type="button"
+              onClick={() => openCsvImportMenu('event')}
+              className="min-h-[36px] px-3 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-[#0F2544] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Impor CSV</span>
+            </button>
+            <button
+              type="button"
               onClick={() => openAddEvent('program')}
               className="min-h-[36px] px-3 rounded-xl bg-[#0F2544] hover:bg-[#17345D] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
@@ -776,14 +796,24 @@ export function AdminMeetingsSubTab({
               Hanya pertemuan berstatus <strong>Selesai</strong> yang masuk ke perhitungan nilai akhir anggota.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openAddMeeting('event')}
-            className="min-h-[40px] px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Pertemuan</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openCsvImportMenu(sortedMeetings.length > 0 ? 'presensi' : 'pertemuan')}
+              className="min-h-[40px] px-3.5 rounded-xl border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Impor CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openAddMeeting('event')}
+              className="min-h-[40px] px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Tambah Pertemuan</span>
+            </button>
+          </div>
         </div>
 
         <div className="space-y-4">
@@ -890,6 +920,14 @@ export function AdminMeetingsSubTab({
                             title="Unduh template CSV peserta pertemuan ini"
                           >
                             <Download className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openCsvImportMenu('presensi', mt.id)}
+                            className="min-h-[34px] w-[34px] rounded-lg border border-[#0D9488]/50 bg-[#ECFDF9] hover:bg-[#CCFBF1] inline-flex items-center justify-center text-[#0B6B63] cursor-pointer"
+                            title="Impor CSV presensi pertemuan ini"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1545,6 +1583,19 @@ export function AdminMeetingsSubTab({
         loading={deletingMeeting}
         onConfirm={handleConfirmDeleteMeeting}
         onCancel={() => setDeleteMeetingTarget(null)}
+      />
+
+      <MeetingCsvImportModal
+        open={showCsvImportModal}
+        initialTab={csvImportTab}
+        initialMeetingId={csvImportMeetingId}
+        periodId={periodId}
+        members={members}
+        events={sortedEvents}
+        meetings={sortedMeetings}
+        onClose={() => setShowCsvImportModal(false)}
+        onDataChanged={onDataChanged}
+        onNotify={onNotify}
       />
     </div>
   );

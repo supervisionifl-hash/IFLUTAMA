@@ -917,3 +917,121 @@ export async function deleteAttendanceMeeting(
     handleFirestoreError(err, OperationType.DELETE, `periods/${periodId}/meetings/${meetingId}`);
   }
 }
+
+export async function batchUpsertAttendanceEvents(
+  periodId: string,
+  rows: Array<{
+    name: string;
+    type: AttendanceEvent['type'];
+    order: number;
+    matchedEventId?: string;
+  }>,
+  existingEvents: AttendanceEvent[]
+): Promise<AttendanceEvent[]> {
+  if (rows.length === 0) return sortEvents(existingEvents);
+  const existingById = new Map(existingEvents.map((e) => [e.id, e]));
+  const usedIds = new Set(existingEvents.map((e) => e.id));
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  rows.forEach((row, idx) => {
+    const cleanName = row.name.trim().slice(0, 120);
+    if (!cleanName) return;
+    const existing = row.matchedEventId ? existingById.get(row.matchedEventId) : undefined;
+    let safeId = existing?.id || makeSafeId('evt', cleanName).slice(0, 64);
+    if (!existing && usedIds.has(safeId)) {
+      safeId = makeSafeId('evt', `${cleanName}-${Date.now().toString(36)}-${idx}`).slice(0, 64);
+    }
+    usedIds.add(safeId);
+    const cleanOrder = Math.max(0, Math.min(10000, Math.trunc(row.order || 0)));
+    const type: AttendanceEvent['type'] = row.type === 'projek' ? 'projek' : 'program';
+
+    ops.push((batch) => {
+      batch.set(doc(db, 'periods', periodId, 'events', safeId), {
+        id: safeId,
+        name: cleanName,
+        type,
+        order: cleanOrder,
+        createdAt: existing?.createdAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  });
+
+  try {
+    if (ops.length > 0) await commitBatched(ops);
+    return loadAttendanceEvents(periodId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/events`);
+  }
+}
+
+export async function batchUpsertAttendanceMeetings(
+  periodId: string,
+  rows: Array<{
+    name: string;
+    date: string;
+    order: number;
+    jenis: AttendanceMeeting['jenis'];
+    eventIds: string[];
+    sifat: AttendanceMeeting['sifat'];
+    includeDirman: boolean;
+    status: AttendanceMeeting['status'];
+    matchedMeetingId?: string;
+  }>,
+  existingMeetings: AttendanceMeeting[]
+): Promise<AttendanceMeeting[]> {
+  if (rows.length === 0) return sortMeetings(existingMeetings);
+  const existingById = new Map(existingMeetings.map((m) => [m.id, m]));
+  const usedIds = new Set(existingMeetings.map((m) => m.id));
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  rows.forEach((row, idx) => {
+    const cleanName = row.name.trim().slice(0, 160);
+    if (!cleanName) return;
+    const existing = row.matchedMeetingId ? existingById.get(row.matchedMeetingId) : undefined;
+    let safeId = existing?.id || makeSafeId('mtg', `${cleanName}-${Date.now().toString(36)}-${idx}`).slice(0, 64);
+    if (!existing && usedIds.has(safeId)) {
+      safeId = makeSafeId('mtg', `${cleanName}-${Date.now().toString(36)}-${idx}-x`).slice(0, 64);
+    }
+    usedIds.add(safeId);
+
+    const jenis: AttendanceMeeting['jenis'] =
+      row.jenis === 'bersama' || row.jenis === 'dirman' ? row.jenis : 'event';
+    const sifat: AttendanceMeeting['sifat'] =
+      jenis === 'bersama' && row.sifat === 'tidak_wajib' ? 'tidak_wajib' : 'wajib';
+    const includeDirman = jenis === 'bersama' ? Boolean(row.includeDirman) : false;
+    const eventIds =
+      jenis === 'event'
+        ? Array.from(new Set((row.eventIds ?? []).filter(Boolean))).slice(0, 50)
+        : [];
+    if (jenis === 'event' && eventIds.length === 0) return;
+
+    const cleanEntries = sanitizeMeetingEntries(existing?.entries, sifat);
+    const cleanOrder = Math.max(0, Math.min(10000, Math.trunc(row.order || 0)));
+    const status: AttendanceMeeting['status'] = row.status === 'selesai' ? 'selesai' : 'draf';
+
+    ops.push((batch) => {
+      batch.set(doc(db, 'periods', periodId, 'meetings', safeId), {
+        id: safeId,
+        name: cleanName,
+        date: (row.date || '').trim().slice(0, 32),
+        order: cleanOrder,
+        jenis,
+        eventIds,
+        sifat,
+        includeDirman,
+        status,
+        entries: cleanEntries,
+        createdAt: existing?.createdAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  });
+
+  try {
+    if (ops.length > 0) await commitBatched(ops);
+    return loadAttendanceMeetings(periodId);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/meetings`);
+  }
+}

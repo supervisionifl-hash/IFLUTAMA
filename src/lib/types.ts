@@ -491,3 +491,38 @@ export interface ParsedMeetingCsvRow {
   errors: string[];
   warnings: string[];
 }
+
+export interface ParsedEventCsvRow {
+  rowIndex: number;
+  name: string;
+  typeRaw: string;
+  type: AttendanceEventType;
+  order: number;
+  action: 'create' | 'update';
+  matchedEventId?: string;
+  errors: string[];
+  warnings: string[];
+}
+
+export interface ParsedMeetingListCsvRow {
+  rowIndex: number;
+  name: string;
+  dateRaw: string;
+  date: string;
+  order: number;
+  jenisRaw: string;
+  jenis: MeetingType;
+  eventRaw: string;
+  eventIds: string[];
+  eventNames: string[];
+  sifatRaw: string;
+  sifat: MeetingRequirement;
+  includeDirmanRaw: string;
+  includeDirman: boolean;
+  statusRaw: string;
+  status: MeetingStatus;
+  action: 'create' | 'update';
+  matchedMeetingId?: string;
+  errors: string[];
+  warnings: string[];
+}

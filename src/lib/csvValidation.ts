@@ -6,9 +6,15 @@ import {
 import type {
   AdminMember,
   AttendanceEvent,
+  AttendanceEventType,
   AttendanceMeeting,
+  MeetingRequirement,
+  MeetingStatus,
+  MeetingType,
   ParsedAssignmentRow,
+  ParsedEventCsvRow,
   ParsedMeetingCsvRow,
+  ParsedMeetingListCsvRow,
   ParsedMemberRow,
 } from './types';
 import {
@@ -478,6 +484,367 @@ export function parseAndValidateMeetingCsv(
       attendance,
       activeness,
       present,
+      errors,
+      warnings,
+    });
+  });
+
+  return { rows: parsed, errorCount, warningCount, headerError: null };
+}
+
+export interface EventCsvPreview {
+  rows: ParsedEventCsvRow[];
+  errorCount: number;
+  warningCount: number;
+  headerError: string | null;
+}
+
+export function parseAndValidateEventsCsv(
+  rawText: string,
+  existingEvents: AttendanceEvent[] = []
+): EventCsvPreview {
+  const { headers, rows } = parseCsvMatrix(rawText);
+  if (headers.length === 0) {
+    return { rows: [], errorCount: 0, warningCount: 0, headerError: 'File CSV kosong atau tidak dapat dibaca.' };
+  }
+
+  const hasNama = headers.some((h) => ['nama', 'nama_event', 'name', 'event'].includes(h));
+  const hasJenis = headers.some((h) => ['jenis', 'tipe', 'type', 'kategori'].includes(h));
+  if (!hasNama || !hasJenis) {
+    return {
+      rows: [],
+      errorCount: 1,
+      warningCount: 0,
+      headerError: 'Header wajib memuat kolom: nama, jenis (program atau projek). Kolom urutan bersifat opsional.',
+    };
+  }
+
+  const existingByName = new Map<string, AttendanceEvent>();
+  let maxProgramOrder = 0;
+  let maxProjekOrder = 0;
+  for (const ev of existingEvents) {
+    existingByName.set(ev.name.trim().toLowerCase(), ev);
+    if (ev.type === 'program') maxProgramOrder = Math.max(maxProgramOrder, ev.order || 0);
+    if (ev.type === 'projek') maxProjekOrder = Math.max(maxProjekOrder, ev.order || 0);
+  }
+
+  const seenNames = new Map<string, number>();
+  const parsed: ParsedEventCsvRow[] = [];
+  let errorCount = 0;
+  let warningCount = 0;
+
+  rows.forEach((row, idx) => {
+    const rowIndex = idx + 2;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    const name = pickColumn(row, headers, ['nama', 'nama_event', 'name', 'event']).trim();
+    const typeRaw = pickColumn(row, headers, ['jenis', 'tipe', 'type', 'kategori']).trim();
+    const orderRaw = pickColumn(row, headers, ['urutan', 'order', 'no']).trim();
+
+    if (!name) {
+      errors.push('Nama event wajib diisi.');
+    } else if (name.length > 120) {
+      errors.push('Nama event melebihi 120 karakter.');
+    } else {
+      const key = name.toLowerCase();
+      if (seenNames.has(key)) {
+        errors.push(`Nama event "${name}" duplikat dengan baris ${seenNames.get(key)}.`);
+      } else {
+        seenNames.set(key, rowIndex);
+      }
+    }
+
+    const typeLower = typeRaw.toLowerCase();
+    let type: AttendanceEventType = 'program';
+    if (typeLower === 'program') {
+      type = 'program';
+    } else if (typeLower === 'projek' || typeLower === 'project') {
+      type = 'projek';
+    } else {
+      errors.push(`Jenis "${typeRaw || '(kosong)'}" harus "program" atau "projek".`);
+    }
+
+    const existing = name ? existingByName.get(name.toLowerCase()) : undefined;
+    let order = 1;
+    if (orderRaw) {
+      const num = Number(orderRaw);
+      if (!Number.isInteger(num) || num < 0 || num > 10000) {
+        errors.push(`Urutan "${orderRaw}" harus bilangan bulat 0–10000.`);
+      } else {
+        order = num;
+      }
+    } else if (existing) {
+      order = existing.order || 1;
+    } else if (type === 'program') {
+      maxProgramOrder += 1;
+      order = maxProgramOrder;
+    } else {
+      maxProjekOrder += 1;
+      order = maxProjekOrder;
+    }
+
+    let action: 'create' | 'update' = 'create';
+    if (existing) {
+      action = 'update';
+      warnings.push('Event sudah ada — akan memperbarui jenis/urutan tanpa menghapus anggota atau pertemuan.');
+    }
+
+    if (errors.length > 0) errorCount++;
+    if (warnings.length > 0) warningCount++;
+
+    parsed.push({
+      rowIndex,
+      name,
+      typeRaw,
+      type,
+      order,
+      action,
+      matchedEventId: existing?.id,
+      errors,
+      warnings,
+    });
+  });
+
+  return { rows: parsed, errorCount, warningCount, headerError: null };
+}
+
+export interface MeetingListCsvPreview {
+  rows: ParsedMeetingListCsvRow[];
+  errorCount: number;
+  warningCount: number;
+  headerError: string | null;
+}
+
+function normalizeCsvDate(raw: string): { date: string; error: string | null } {
+  const s = raw.trim();
+  if (!s) return { date: '', error: null };
+  // YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, d] = s.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
+      return { date: s, error: null };
+    }
+    return { date: s, error: `Tanggal "${s}" tidak valid.` };
+  }
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const d = Number(dmy[1]);
+    const m = Number(dmy[2]);
+    const y = Number(dmy[3]);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
+      return {
+        date: `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+        error: null,
+      };
+    }
+    return { date: s, error: `Tanggal "${s}" tidak valid.` };
+  }
+  return { date: s.slice(0, 32), error: `Format tanggal "${s}" tidak dikenali (gunakan YYYY-MM-DD atau DD/MM/YYYY).` };
+}
+
+export function parseAndValidateMeetingsListCsv(
+  rawText: string,
+  events: AttendanceEvent[],
+  existingMeetings: AttendanceMeeting[] = []
+): MeetingListCsvPreview {
+  const { headers, rows } = parseCsvMatrix(rawText);
+  if (headers.length === 0) {
+    return { rows: [], errorCount: 0, warningCount: 0, headerError: 'File CSV kosong atau tidak dapat dibaca.' };
+  }
+
+  const hasNama = headers.some((h) => ['nama', 'nama_pertemuan', 'pertemuan', 'name'].includes(h));
+  const hasJenis = headers.some((h) => ['jenis', 'tipe', 'type'].includes(h));
+  if (!hasNama || !hasJenis) {
+    return {
+      rows: [],
+      errorCount: 1,
+      warningCount: 0,
+      headerError:
+        'Header wajib memuat minimal kolom: nama, jenis (event | bersama | dirman). Kolom lainnya: tanggal, urutan, event, sifat, dirman_ikut, status.',
+    };
+  }
+
+  const eventByNameLower = new Map<string, AttendanceEvent>();
+  for (const ev of events) {
+    eventByNameLower.set(ev.name.trim().toLowerCase(), ev);
+  }
+
+  const existingByKey = new Map<string, AttendanceMeeting>();
+  let maxOrder = 0;
+  for (const mt of existingMeetings) {
+    existingByKey.set(`${mt.name.trim().toLowerCase()}::${mt.jenis}`, mt);
+    maxOrder = Math.max(maxOrder, mt.order || 0);
+  }
+
+  const seenKeys = new Map<string, number>();
+  const parsed: ParsedMeetingListCsvRow[] = [];
+  let errorCount = 0;
+  let warningCount = 0;
+
+  rows.forEach((row, idx) => {
+    const rowIndex = idx + 2;
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    const name = pickColumn(row, headers, ['nama', 'nama_pertemuan', 'pertemuan', 'name']).trim();
+    const dateRaw = pickColumn(row, headers, ['tanggal', 'date', 'tgl']).trim();
+    const orderRaw = pickColumn(row, headers, ['urutan', 'order', 'no']).trim();
+    const jenisRaw = pickColumn(row, headers, ['jenis', 'tipe', 'type']).trim();
+    const eventRaw = pickColumn(row, headers, ['event', 'events', 'nama_event', 'program_projek']).trim();
+    const sifatRaw = pickColumn(row, headers, ['sifat', 'requirement', 'wajib']).trim();
+    const includeDirmanRaw = pickColumn(row, headers, ['dirman_ikut', 'include_dirman', 'dirman', 'ikut_dirman']).trim();
+    const statusRaw = pickColumn(row, headers, ['status']).trim();
+
+    if (!name) {
+      errors.push('Nama pertemuan wajib diisi.');
+    } else if (name.length > 160) {
+      errors.push('Nama pertemuan melebihi 160 karakter.');
+    }
+
+    const jenisLower = jenisRaw.toLowerCase();
+    let jenis: MeetingType = 'event';
+    let validJenis = true;
+    if (jenisLower === 'event') {
+      jenis = 'event';
+    } else if (jenisLower === 'bersama' || jenisLower === 'event bersama' || jenisLower === 'event_bersama') {
+      jenis = 'bersama';
+    } else if (jenisLower === 'dirman' || jenisLower === 'direktur & manajer' || jenisLower === 'direktur/manajer') {
+      jenis = 'dirman';
+    } else {
+      validJenis = false;
+      errors.push(`Jenis "${jenisRaw || '(kosong)'}" harus salah satu dari: event, bersama, dirman.`);
+    }
+
+    const key = `${name.toLowerCase()}::${jenis}`;
+    if (name && validJenis) {
+      if (seenKeys.has(key)) {
+        errors.push(`Pertemuan "${name}" (${jenis}) duplikat dengan baris ${seenKeys.get(key)}.`);
+      } else {
+        seenKeys.set(key, rowIndex);
+      }
+    }
+
+    const dateParsed = normalizeCsvDate(dateRaw);
+    if (dateParsed.error) errors.push(dateParsed.error);
+
+    const existing = name && validJenis ? existingByKey.get(key) : undefined;
+    let order = 1;
+    if (orderRaw) {
+      const num = Number(orderRaw);
+      if (!Number.isInteger(num) || num < 0 || num > 10000) {
+        errors.push(`Urutan "${orderRaw}" harus bilangan bulat 0–10000.`);
+      } else {
+        order = num;
+      }
+    } else if (existing) {
+      order = existing.order || 1;
+    } else {
+      maxOrder += 1;
+      order = maxOrder;
+    }
+
+    const eventIds: string[] = [];
+    const eventNames: string[] = [];
+    if (validJenis && jenis === 'event') {
+      if (!eventRaw) {
+        errors.push('Kolom "event" wajib diisi untuk pertemuan jenis "event" (pisahkan beberapa event dengan "|").');
+      } else {
+        const parts = eventRaw
+          .split('|')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const seenEvIds = new Set<string>();
+        const unknown: string[] = [];
+        for (const p of parts) {
+          const ev = eventByNameLower.get(p.toLowerCase());
+          if (!ev) {
+            unknown.push(p);
+          } else if (!seenEvIds.has(ev.id)) {
+            seenEvIds.add(ev.id);
+            eventIds.push(ev.id);
+            eventNames.push(ev.name);
+          }
+        }
+        if (unknown.length > 0) {
+          errors.push(`Event tidak dikenal: ${unknown.join(', ')}. Impor atau tambahkan event terlebih dahulu.`);
+        }
+      }
+    } else if (validJenis && eventRaw) {
+      warnings.push(`Kolom "event" diabaikan untuk jenis "${jenis}".`);
+    }
+
+    let sifat: MeetingRequirement = 'wajib';
+    const sifatLower = sifatRaw.toLowerCase().replace(/\s+/g, '_');
+    if (sifatLower === '' || sifatLower === 'wajib' || sifatLower === 'ya') {
+      sifat = 'wajib';
+    } else if (sifatLower === 'tidak_wajib' || sifatLower === 'opsional' || sifatLower === 'tidak') {
+      if (validJenis && jenis === 'bersama') {
+        sifat = 'tidak_wajib';
+      } else {
+        sifat = 'wajib';
+        warnings.push(`Pertemuan jenis "${jenis}" selalu Wajib (nilai "${sifatRaw}" disesuaikan).`);
+      }
+    } else {
+      errors.push(`Sifat "${sifatRaw}" tidak valid (gunakan "wajib" atau "tidak wajib").`);
+    }
+
+    let includeDirman = false;
+    const dirmanLower = includeDirmanRaw.toLowerCase();
+    if (dirmanLower === '' || dirmanLower === 'tidak' || dirmanLower === 'false' || dirmanLower === '0' || dirmanLower === 'no') {
+      includeDirman = false;
+    } else if (dirmanLower === 'ya' || dirmanLower === 'true' || dirmanLower === '1' || dirmanLower === 'yes') {
+      if (validJenis && jenis === 'bersama') {
+        includeDirman = true;
+      } else {
+        includeDirman = false;
+        warnings.push(`Opsi "dirman_ikut" hanya berlaku untuk jenis "bersama" (diabaikan).`);
+      }
+    } else {
+      errors.push(`Kolom "dirman_ikut" harus diisi "ya", "tidak", atau dikosongkan (ditemukan "${includeDirmanRaw}").`);
+    }
+
+    let status: MeetingStatus = 'draf';
+    const statusLower = statusRaw.toLowerCase();
+    if (statusLower === '' || statusLower === 'draf' || statusLower === 'draft') {
+      status = 'draf';
+    } else if (statusLower === 'selesai' || statusLower === 'done' || statusLower === 'final') {
+      status = 'selesai';
+    } else {
+      errors.push(`Status "${statusRaw}" harus "draf" atau "selesai".`);
+    }
+
+    let action: 'create' | 'update' = 'create';
+    if (existing) {
+      action = 'update';
+      warnings.push('Pertemuan sudah ada — memperbarui pengaturan tanpa menghapus nilai presensi yang sudah tersimpan.');
+    }
+
+    if (errors.length > 0) errorCount++;
+    if (warnings.length > 0) warningCount++;
+
+    parsed.push({
+      rowIndex,
+      name,
+      dateRaw,
+      date: dateParsed.date,
+      order,
+      jenisRaw,
+      jenis,
+      eventRaw,
+      eventIds,
+      eventNames,
+      sifatRaw,
+      sifat,
+      includeDirmanRaw,
+      includeDirman,
+      statusRaw,
+      status,
+      action,
+      matchedMeetingId: existing?.id,
       errors,
       warnings,
     });
