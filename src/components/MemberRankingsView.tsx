@@ -1,4 +1,4 @@
-import { Award, Building2, Star, Trophy } from 'lucide-react';
+import { Award, Building2, Lock, Star, Trophy } from 'lucide-react';
 import { useState } from 'react';
 import { RANKING_CATEGORY_LABELS } from '../lib/rankingUtils';
 import type {
@@ -14,7 +14,7 @@ interface MemberRankingsViewProps {
   memberName: string;
   peerBadge?: string;
   raportReady?: boolean;
-  snapshot: PublishedMemberRankingSnapshot;
+  snapshot: PublishedMemberRankingSnapshot | null;
   onNavigate: (target: MemberNavKey) => void;
   onLogout: () => void;
 }
@@ -42,6 +42,49 @@ export function MemberRankingsView({
   onLogout,
 }: MemberRankingsViewProps) {
   const [activeCategory, setActiveCategory] = useState<RankingCategoryKey>('anggota_terbaik');
+
+  if (!snapshot) {
+    return (
+      <MemberPortalHeader
+        active="rankings"
+        memberName={memberName}
+        peerBadge={peerBadge}
+        raportReady={raportReady}
+        showRankings
+        onNavigate={onNavigate}
+        onLogout={onLogout}
+      >
+        <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-28 lg:pb-12">
+          <section className="ios-card p-5 sm:p-6 space-y-5">
+            <div className="flex items-start gap-3">
+              <span className="w-11 h-11 rounded-[16px] bg-[#E8EEF6] text-[#0F2544] flex items-center justify-center shrink-0">
+                <Trophy className="w-5 h-5" />
+              </span>
+              <div>
+                <h1 className="text-[20px] font-bold text-[#0F2544]">
+                  Peringkat {period.name}
+                </h1>
+                <p className="text-[14px] text-[#334E68] mt-0.5">
+                  Status peringkat anggota periode ini.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-[20px] bg-white/80 border border-[#0F2544]/12 p-6 flex items-start gap-3.5">
+              <Lock className="w-6 h-6 text-[#0F2544] shrink-0 mt-0.5" />
+              <div>
+                <p className="text-[16px] font-bold text-[#0F2544]">Peringkat belum terbit</p>
+                <p className="mt-1 text-[16px] text-[#334E68] leading-relaxed">
+                  Peringkat periode <strong>{period.name}</strong> masih disiapkan Supervision &amp; Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.
+                </p>
+              </div>
+            </div>
+          </section>
+        </main>
+      </MemberPortalHeader>
+    );
+  }
+
   const { ownSummary } = snapshot;
 
   return (

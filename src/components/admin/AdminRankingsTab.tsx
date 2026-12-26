@@ -24,9 +24,11 @@ import {
   unpublishRankings,
 } from '../../lib/rankingService';
 import {
+  applyIncludeAllOverrides,
   buildPublishedMemberRankingSnapshot,
   computeRankings,
   DEFAULT_RANKING_CONFIG,
+  getIncludeAllCandidates,
   RANKING_CATEGORY_LABELS,
 } from '../../lib/rankingUtils';
 import type {
@@ -80,6 +82,7 @@ export function AdminRankingsTab({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
+  const [confirmIncludeAll, setConfirmIncludeAll] = useState(false);
   const [excludeTargetId, setExcludeTargetId] = useState('');
   const [excludeNote, setExcludeNote] = useState('');
 
@@ -103,6 +106,16 @@ export function AdminRankingsTab({
   const computed = useMemo(
     () =>
       computeRankings({
+        members,
+        publishedByCodeHash: publishedMap,
+        config,
+      }),
+    [members, publishedMap, config]
+  );
+
+  const includeAllCandidates = useMemo(
+    () =>
+      getIncludeAllCandidates({
         members,
         publishedByCodeHash: publishedMap,
         config,
@@ -227,6 +240,20 @@ export function AdminRankingsTab({
       categoryOverrides: {},
     }));
     onNotify('success', 'Seluruh peringkat dikembalikan ke hitungan otomatis.');
+  };
+
+  const handleConfirmIncludeAll = () => {
+    const count = includeAllCandidates.length;
+    if (count === 0) {
+      setConfirmIncludeAll(false);
+      return;
+    }
+    updateConfig((prev) => applyIncludeAllOverrides(prev, includeAllCandidates));
+    setConfirmIncludeAll(false);
+    onNotify(
+      'success',
+      `${count} anggota diikutkan ke peringkat. Jangan lupa klik Simpan Draf atau Terbitkan Ulang.`
+    );
   };
 
   const handleExcludeMember = () => {
@@ -628,15 +655,29 @@ export function AdminRankingsTab({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={handleResetAllAuto}
-          disabled={!computed.hasAnyManualOverride}
-          className="ios-btn ios-btn-secondary min-h-[38px] px-3 text-[13px]"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Kembalikan semua ke otomatis</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setConfirmIncludeAll(true)}
+            disabled={includeAllCandidates.length === 0}
+            className="ios-btn ios-btn-secondary min-h-[38px] px-3 text-[13px] text-[#0B6B63]"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>
+              Ikutkan Semua
+              {includeAllCandidates.length > 0 ? ` (${includeAllCandidates.length})` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetAllAuto}
+            disabled={!computed.hasAnyManualOverride}
+            className="ios-btn ios-btn-secondary min-h-[38px] px-3 text-[13px]"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Kembalikan semua ke otomatis</span>
+          </button>
+        </div>
       </div>
 
       {/* Active Category Table */}
@@ -1055,11 +1096,73 @@ export function AdminRankingsTab({
         onCancel={() => setConfirmUnpublish(false)}
         onConfirm={() => void handleUnpublish()}
         title="Tarik Peringkat?"
-        description="Menu Peringkat akan disembunyikan kembali dari seluruh portal anggota."
+        description="Menu Peringkat akan tetap tampil pada portal anggota dengan status Peringkat belum terbit (tanpa nama atau nilai)."
         confirmLabel={publishing ? 'Menarik...' : 'Ya, Tarik'}
         danger
         loading={publishing}
       />
+
+      {/* Confirm Include All */}
+      {confirmIncludeAll && (
+        <Modal
+          open={confirmIncludeAll}
+          onClose={() => setConfirmIncludeAll(false)}
+          title={`Ikutkan Semua (${includeAllCandidates.length} anggota)?`}
+          size="lg"
+          footer={
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmIncludeAll(false)}
+                className="ios-btn ios-btn-secondary w-full sm:w-auto"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmIncludeAll}
+                className="ios-btn ios-btn-primary w-full sm:w-auto"
+              >
+                Ya, Ikutkan {includeAllCandidates.length} Anggota
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-3 text-[14px] text-[#334E68]">
+            <p>
+              Sebanyak <strong className="text-[#0F2544]">{includeAllCandidates.length} anggota</strong> yang sebelumnya dikecualikan atau nilainya belum lengkap (tetapi sudah memiliki nilai akhir di raport terbit) akan diikutkan ke perhitungan peringkat.
+            </p>
+            <p className="text-[13px] text-[#52637A]">
+              Anggota berkategori <strong>&ldquo;tidak dinilai&rdquo;</strong> ({computed.excludedTidakDinilaiCount} orang) tetap tidak diikutkan. Executive Director tetap hanya masuk kategori <strong>Anggota Terbaik</strong>.
+            </p>
+            <div className="max-h-60 overflow-y-auto rounded-xl border border-[#DCE3EC] divide-y divide-[#EDF2F7] bg-[#F8FAFC]">
+              {includeAllCandidates.map((c) => (
+                <div
+                  key={c.memberId}
+                  className="px-3.5 py-2 flex items-center justify-between gap-2 text-[13px]"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[#0F2544]">{c.name}</span>
+                    <span className="text-[#52637A]"> · {c.department || 'Non-departemen'}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[12px] text-[#92400E] font-medium">
+                      {c.reason === 'both'
+                        ? 'Dikecualikan & belum lengkap'
+                        : c.reason === 'excluded'
+                          ? 'Dikecualikan'
+                          : 'Belum lengkap'}
+                    </span>
+                    <span className="font-bold text-[#0B6B63] tabular-nums">
+                      {fmtScore(c.score)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

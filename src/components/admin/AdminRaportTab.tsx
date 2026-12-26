@@ -30,6 +30,7 @@ import { Modal } from '../Modal';
 import { ConfirmModal } from '../ConfirmModal';
 import { ContentCardSkeleton } from '../Skeleton';
 import {
+  auth,
   clearCachedGmailToken,
   connectGmailWithPopup,
   getCachedGmailToken,
@@ -74,7 +75,11 @@ import {
   saveSingleRaportInput,
   syncBrandingToPublishedRaports,
   unpublishRaportSnapshot,
+  unpublishRaportSnapshotsWithProgress,
+  type UnpublishFailure,
+  type UnpublishTarget,
 } from '../../lib/raportService';
+import { loadRankingConfig, unpublishRankings } from '../../lib/rankingService';
 import {
   buildPublishedSnapshot,
   computeKpiMonthlyAverage,
@@ -220,6 +225,22 @@ export function AdminRaportTab({
   const [confirmPublishAll, setConfirmPublishAll] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [sendEmailAfterPublish, setSendEmailAfterPublish] = useState(false);
+
+  // Unpublish all published raports (layered confirmation + progress + retry)
+  const [unpublishAllOpen, setUnpublishAllOpen] = useState(false);
+  const [unpublishAllStep, setUnpublishAllStep] = useState<1 | 2 | 3>(1);
+  const [unpublishAllPhrase, setUnpublishAllPhrase] = useState('');
+  const [unpublishAllRunning, setUnpublishAllRunning] = useState(false);
+  const [unpublishAllProgress, setUnpublishAllProgress] = useState<{
+    done: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
+  const [unpublishAllFailures, setUnpublishAllFailures] = useState<UnpublishFailure[]>([]);
+  const [unpublishAllSucceededCount, setUnpublishAllSucceededCount] = useState(0);
+  const [unpublishAllRankingWithdrawn, setUnpublishAllRankingWithdrawn] = useState(false);
+  const [unpublishAllRankingError, setUnpublishAllRankingError] = useState<string | null>(null);
+  const [rankingsRefreshKey, setRankingsRefreshKey] = useState(0);
 
   // Raport published email notifications
   const [raportEmailLogs, setRaportEmailLogs] = useState<Record<string, EmailLog>>({});
@@ -970,6 +991,113 @@ export function AdminRaportTab({
     }
   };
 
+  const publishedTargetsForUnpublish = useMemo<UnpublishTarget[]>(() => {
+    const out: UnpublishTarget[] = [];
+    const seen = new Set<string>();
+    for (const c of computedList) {
+      const pub = publishedMap[c.member.id];
+      if (!pub) continue;
+      const hash = pub.codeHash || c.member.codeHash;
+      if (!hash || seen.has(hash)) continue;
+      seen.add(hash);
+      out.push({
+        memberId: c.member.id,
+        memberName: c.member.name,
+        codeHash: hash,
+      });
+    }
+    return out;
+  }, [computedList, publishedMap]);
+
+  const isGoogleAdminSignedIn = Boolean(
+    auth.currentUser &&
+      !auth.currentUser.isAnonymous &&
+      auth.currentUser.providerData.some((p) => p.providerId === 'google.com')
+  );
+
+  const openUnpublishAllModal = () => {
+    if (!isGoogleAdminSignedIn) {
+      onNotify('error', 'Fitur ini hanya tersedia untuk admin yang login menggunakan akun Google.');
+      return;
+    }
+    setUnpublishAllStep(1);
+    setUnpublishAllPhrase('');
+    setUnpublishAllFailures([]);
+    setUnpublishAllSucceededCount(0);
+    setUnpublishAllRankingWithdrawn(false);
+    setUnpublishAllRankingError(null);
+    setUnpublishAllProgress(null);
+    setUnpublishAllOpen(true);
+  };
+
+  const executeUnpublishAll = async (targets: UnpublishTarget[], isRetry = false) => {
+    if (!isGoogleAdminSignedIn) {
+      onNotify('error', 'Fitur ini hanya tersedia untuk admin yang login menggunakan akun Google.');
+      return;
+    }
+    if (targets.length === 0 && !unpublishAllRankingError) {
+      setUnpublishAllOpen(false);
+      return;
+    }
+    setUnpublishAllStep(3);
+    setUnpublishAllRunning(true);
+    setUnpublishAllProgress({ done: 0, total: targets.length, currentName: '' });
+    if (!isRetry) {
+      setUnpublishAllSucceededCount(0);
+      setUnpublishAllRankingWithdrawn(false);
+      setUnpublishAllRankingError(null);
+    }
+
+    let failed: UnpublishFailure[] = [];
+    let succeededCount = 0;
+
+    if (targets.length > 0) {
+      const res = await unpublishRaportSnapshotsWithProgress(
+        period.id,
+        targets,
+        (progress) => setUnpublishAllProgress(progress)
+      );
+      succeededCount = res.succeeded.length;
+      failed = res.failed;
+      setUnpublishAllSucceededCount((prev) => (isRetry ? prev + succeededCount : succeededCount));
+      setUnpublishAllFailures(failed);
+    } else {
+      setUnpublishAllFailures([]);
+    }
+
+    // Ikut tarik peringkat terbit (meskipun sebagian gagal agar tidak tertinggal data peringkat basi)
+    let rankingErr: string | null = null;
+    if (!isRetry || unpublishAllRankingError) {
+      try {
+        const rankCfg = await loadRankingConfig(period.id);
+        await unpublishRankings(period.id, rankCfg);
+        setUnpublishAllRankingWithdrawn(true);
+        setUnpublishAllRankingError(null);
+        setRankingsRefreshKey((k) => k + 1);
+      } catch (err) {
+        rankingErr = formatReadableError(err);
+        setUnpublishAllRankingError(rankingErr);
+      }
+    }
+
+    await reloadAll(true);
+    setUnpublishAllRunning(false);
+
+    if (failed.length === 0 && !rankingErr) {
+      onNotify(
+        'success',
+        `Berhasil membatalkan terbit ${isRetry ? 'seluruh sisa' : succeededCount} raport dan menarik peringkat terbit. Nilai, KPI, kehadiran, dan jawaban penilaian tetap aman.`
+      );
+    } else if (failed.length > 0) {
+      onNotify(
+        'error',
+        `${succeededCount} berhasil ditarik, ${failed.length} gagal. Periksa daftar nama dan klik Ulangi.`
+      );
+    } else if (rankingErr) {
+      onNotify('error', `Raport ditarik, namun gagal menarik peringkat: ${rankingErr}`);
+    }
+  };
+
   // --- Sync live branding onto all published snapshots ---
   const handleSyncLogosToPublished = async () => {
     setSyncingLogos(true);
@@ -1636,9 +1764,20 @@ export function AdminRaportTab({
                   </span>
                 </button>
               )}
+              {stats.published > 0 && (
+                <button
+                  type="button"
+                  disabled={publishing || unpublishAllRunning}
+                  onClick={openUnpublishAllModal}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Batal Terbitkan Semua</span>
+                </button>
+              )}
               <button
                 type="button"
-                disabled={computedList.length === 0 || publishing}
+                disabled={computedList.length === 0 || publishing || unpublishAllRunning}
                 onClick={() => {
                   setSendEmailAfterPublish(false);
                   setConfirmPublishAll(true);
@@ -2456,6 +2595,7 @@ export function AdminRaportTab({
       {/* === SUB TAB: PERINGKAT PERIODE === */}
       {subTab === 'peringkat' && (
         <AdminRankingsTab
+          key={rankingsRefreshKey}
           periodId={period.id}
           periodName={period.name}
           members={members}
@@ -3479,6 +3619,206 @@ export function AdminRaportTab({
           if (!bulkEmailSending) setConfirmBulkEmail(false);
         }}
       />
+
+      {/* Layered Confirmation: Batal Terbitkan Semua Raport */}
+      <Modal
+        open={unpublishAllOpen}
+        onClose={() => {
+          if (!unpublishAllRunning) setUnpublishAllOpen(false);
+        }}
+        title={
+          unpublishAllStep === 1
+            ? 'Batal Terbitkan Semua Raport?'
+            : unpublishAllStep === 2
+              ? 'Konfirmasi Terakhir Pembatalan Terbit'
+              : unpublishAllRunning
+                ? 'Menarik Raport Terbit...'
+                : unpublishAllFailures.length > 0 || unpublishAllRankingError
+                  ? 'Sebagian Gagal Ditarik'
+                  : 'Selesai Ditarik'
+        }
+        size="lg"
+        zIndex={9996}
+        busy={unpublishAllRunning}
+        footer={
+          unpublishAllStep === 1 ? (
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setUnpublishAllOpen(false)}
+                className="ios-btn ios-btn-secondary w-full sm:w-auto"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnpublishAllPhrase('');
+                  setUnpublishAllStep(2);
+                }}
+                disabled={publishedTargetsForUnpublish.length === 0}
+                className="ios-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white w-full sm:w-auto"
+              >
+                Lanjutkan
+              </button>
+            </div>
+          ) : unpublishAllStep === 2 ? (
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setUnpublishAllStep(1)}
+                className="ios-btn ios-btn-secondary w-full sm:w-auto"
+              >
+                Kembali
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeUnpublishAll(publishedTargetsForUnpublish, false)}
+                disabled={
+                  unpublishAllPhrase.trim() !== 'BATALKAN SEMUA' || !isGoogleAdminSignedIn
+                }
+                className="ios-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white w-full sm:w-auto disabled:opacity-45"
+              >
+                Ya, Batalkan Terbit Semua
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+              {(unpublishAllFailures.length > 0 || unpublishAllRankingError) &&
+                !unpublishAllRunning && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void executeUnpublishAll(
+                        unpublishAllFailures.map(({ memberId, memberName, codeHash }) => ({
+                          memberId,
+                          memberName,
+                          codeHash,
+                        })),
+                        true
+                      )
+                    }
+                    className="ios-btn bg-[#B91C1C] hover:bg-[#991B1B] text-white w-full sm:w-auto"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Ulangi ({unpublishAllFailures.length || 1})</span>
+                  </button>
+                )}
+              <button
+                type="button"
+                disabled={unpublishAllRunning}
+                onClick={() => setUnpublishAllOpen(false)}
+                className="ios-btn ios-btn-secondary w-full sm:w-auto"
+              >
+                Tutup
+              </button>
+            </div>
+          )
+        }
+      >
+        {unpublishAllStep === 1 && (
+          <div className="space-y-4 text-sm text-[#334E68]">
+            <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] space-y-2">
+              <p className="font-bold">
+                Sebanyak {publishedTargetsForUnpublish.length} raport terbit pada periode &ldquo;{period.name}&rdquo; akan ditarik kembali ke status Draf.
+              </p>
+              <p className="text-xs sm:text-sm">
+                <strong>Peringkat yang sudah diterbitkan juga akan ikut ditarik</strong> sehingga anggota melihat status &ldquo;Peringkat belum terbit&rdquo; sampai diterbitkan ulang.
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#ECFDF9] border border-[#99F6E4] text-xs sm:text-sm text-[#0B6B63]">
+              <strong>Hanya menarik terbitan.</strong> Nilai, input KPI, kehadiran pertemuan/event, dan jawaban penilaian rekan <strong>tidak dihapus</strong> sehingga Anda bisa menerbitkannya kembali kapan saja.
+            </div>
+          </div>
+        )}
+
+        {unpublishAllStep === 2 && (
+          <div className="space-y-4 text-sm text-[#334E68]">
+            <p>
+              Ketik ulang kalimat{' '}
+              <strong className="font-mono text-[#991B1B] bg-[#FEF2F2] px-1.5 py-0.5 rounded">
+                BATALKAN SEMUA
+              </strong>{' '}
+              untuk membatalkan terbit{' '}
+              <strong>{publishedTargetsForUnpublish.length} raport</strong> dan menarik peringkat terbit.
+            </p>
+            <input
+              type="text"
+              autoFocus
+              value={unpublishAllPhrase}
+              onChange={(e) => setUnpublishAllPhrase(e.target.value)}
+              placeholder="BATALKAN SEMUA"
+              className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white font-mono text-sm text-[#0F2544] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/30"
+            />
+          </div>
+        )}
+
+        {unpublishAllStep === 3 && (
+          <div className="space-y-4 text-sm text-[#334E68]">
+            {unpublishAllProgress && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#0F2544]">
+                  <span>
+                    {unpublishAllRunning
+                      ? `Menarik: ${unpublishAllProgress.currentName || '...'}`
+                      : 'Progres selesai'}
+                  </span>
+                  <span className="tabular-nums">
+                    {unpublishAllProgress.done}/{unpublishAllProgress.total}
+                  </span>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+                  <div
+                    className="h-full bg-[#0B6B63] transition-all duration-200"
+                    style={{
+                      width: `${
+                        unpublishAllProgress.total > 0
+                          ? Math.round(
+                              (unpublishAllProgress.done / unpublishAllProgress.total) * 100
+                            )
+                          : 100
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="text-xs sm:text-sm space-y-1">
+              <p>
+                Raport berhasil ditarik:{' '}
+                <strong className="text-[#0B6B63]">{unpublishAllSucceededCount}</strong>
+              </p>
+              <p>
+                Status peringkat terbit:{' '}
+                {unpublishAllRankingWithdrawn ? (
+                  <strong className="text-[#0B6B63]">Ikut ditarik</strong>
+                ) : unpublishAllRankingError ? (
+                  <strong className="text-[#991B1B]">Gagal ditarik ({unpublishAllRankingError})</strong>
+                ) : (
+                  <span className="text-[#52637A]">Sedang diproses...</span>
+                )}
+              </p>
+            </div>
+
+            {unpublishAllFailures.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-2">
+                <p className="text-xs sm:text-sm font-bold text-[#991B1B]">
+                  Gagal membatalkan terbit ({unpublishAllFailures.length} anggota):
+                </p>
+                <ul className="max-h-48 overflow-y-auto divide-y divide-[#FECACA]/70 text-xs text-[#991B1B]">
+                  {unpublishAllFailures.map((f) => (
+                    <li key={f.codeHash} className="py-1.5 flex items-start justify-between gap-2">
+                      <span className="font-semibold">{f.memberName}</span>
+                      <span className="text-[#7F1D1D]/80 text-right">{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

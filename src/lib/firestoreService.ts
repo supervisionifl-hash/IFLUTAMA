@@ -32,7 +32,6 @@ import {
   MEMBER_SESSION_TTL_MS,
 } from './constants';
 import { db, formatReadableError, handleFirestoreError, OperationType } from './firebase';
-import { SAMPLE_ASSIGNMENTS, SAMPLE_MEMBERS } from './sampleData';
 import { getMemberCategory, getMemberEventIds } from './attendanceUtils';
 import type { BulkJobFailure, BulkJobProgress, RegenAllPlanItem } from './bulkJobState';
 import type {
@@ -2951,92 +2950,4 @@ export async function fetchMemberRatersStatus(
     throw new Error(res.message || 'Daftar penilai belum dapat dimuat.');
   }
   return res.rows;
-}
-
-// ============================================================
-// SAMPLE DATA SEEDER (EXPLICIT ADMIN BUTTON ONLY)
-// ============================================================
-
-export async function seedSampleDataForPeriod(periodId: string): Promise<void> {
-  // Tolak pemuatan data contoh jika periode sudah berisi anggota agar tidak menimpa data asli.
-  const existingSnap = await getDocs(query(collection(db, 'periods', periodId, 'admin_members'), limit(1)));
-  if (!existingSnap.empty) {
-    throw new Error('Data contoh tidak dapat dimuat karena periode ini sudah memiliki anggota.');
-  }
-
-  const members: AdminMember[] = [];
-  const memberByName = new Map<string, AdminMember>();
-  const ops: Array<(batch: WriteBatch) => void> = [];
-  const usedCodes = new Set<string>();
-
-  for (const s of SAMPLE_MEMBERS) {
-    const id = await makeMemberId(s.nama, s.email);
-    const code = generateRandomAccessCode(usedCodes);
-    usedCodes.add(code);
-    const codeHash = await hashMemberCode(periodId, code);
-    const m: AdminMember = {
-      id,
-      code,
-      codeHash,
-      name: s.nama,
-      role: s.jabatan,
-      department: s.departemen,
-      division: s.divisi,
-      email: s.email,
-      active: true,
-    };
-    members.push(m);
-    memberByName.set(m.name.toLowerCase(), m);
-    ops.push((batch) => {
-      batch.set(doc(db, 'periods', periodId, 'admin_members', id), {
-        id,
-        code: m.code,
-        codeHash: m.codeHash,
-        name: m.name,
-        role: m.role,
-        department: m.department,
-        division: m.division,
-        email: m.email,
-        active: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-  }
-
-  const assignments: Assignment[] = [];
-  for (const a of SAMPLE_ASSIGNMENTS) {
-    const ev = memberByName.get(a.nama_penilai.toLowerCase());
-    const ee = memberByName.get(a.nama_dinilai.toLowerCase());
-    if (!ev || !ee) continue;
-    const id = await makeAssignmentId(ev.id, ee.id);
-    const asg: Assignment = {
-      id,
-      evaluatorId: ev.id,
-      evaluatorName: ev.name,
-      evaluateeId: ee.id,
-      evaluateeName: ee.name,
-      relationship: a.peran_yang_dinilai,
-    };
-    assignments.push(asg);
-    ops.push((batch) => {
-      batch.set(doc(db, 'periods', periodId, 'assignments', id), {
-        id,
-        evaluatorId: asg.evaluatorId,
-        evaluatorName: asg.evaluatorName,
-        evaluateeId: asg.evaluateeId,
-        evaluateeName: asg.evaluateeName,
-        relationship: asg.relationship,
-        createdAt: serverTimestamp(),
-      });
-    });
-  }
-
-  try {
-    await commitBatched(ops);
-    await syncPortalsForPeriod(periodId, members, assignments, []);
-    await updatePeriodCounts(periodId, members.length, assignments.length);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}`);
-  }
 }

@@ -45,6 +45,7 @@ import {
   clearMemberRatersCache,
   createPeriod,
   createRegenAllPlan,
+  deleteSingleMember,
   deleteSinglePeriodCompletely,
   getDeleteAllStats,
   getDeletePeriodStats,
@@ -157,6 +158,68 @@ export function AdminSettingsTab({
   // Legacy 5-digit leftover cleanup state
   const [cleanupBusy, setCleanupBusy] = useState(false);
   const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
+
+  // Sample @ifl.local members cleanup state
+  const [confirmDeleteSamples, setConfirmDeleteSamples] = useState(false);
+  const [deletingSamples, setDeletingSamples] = useState(false);
+  const [sampleCleanupSummary, setSampleCleanupSummary] = useState<string | null>(null);
+
+  const sampleMembersInPeriod = useMemo(
+    () =>
+      members.filter((m) => (m.email || '').trim().toLowerCase().endsWith('@ifl.local')),
+    [members]
+  );
+
+  const handleConfirmDeleteSampleMembers = async () => {
+    const targets = [...sampleMembersInPeriod];
+    if (targets.length === 0) {
+      setConfirmDeleteSamples(false);
+      return;
+    }
+    setDeletingSamples(true);
+    let remainingMembers = [...members];
+    let remainingAssignments = [...assignments];
+    let remainingResponses = [...responses];
+    const deletedNames: string[] = [];
+    const failedNames: string[] = [];
+
+    for (const target of targets) {
+      try {
+        await deleteSingleMember({
+          periodId: period.id,
+          targetMember: target,
+          allMembers: remainingMembers,
+          allAssignments: remainingAssignments,
+          allResponses: remainingResponses,
+        });
+        deletedNames.push(target.name);
+        const affectedIds = new Set(
+          remainingAssignments
+            .filter((a) => a.evaluatorId === target.id || a.evaluateeId === target.id)
+            .map((a) => a.id)
+        );
+        remainingMembers = remainingMembers.filter((m) => m.id !== target.id);
+        remainingAssignments = remainingAssignments.filter((a) => !affectedIds.has(a.id));
+        remainingResponses = remainingResponses.filter((r) => !affectedIds.has(r.assignmentId));
+      } catch {
+        failedNames.push(target.name);
+      }
+    }
+
+    setDeletingSamples(false);
+    setConfirmDeleteSamples(false);
+    await onRefresh();
+
+    if (failedNames.length === 0) {
+      const msg = `${deletedNames.length} anggota data contoh (@ifl.local) berhasil dihapus: ${deletedNames.join(', ')}. Data lain tidak tersentuh.`;
+      setSampleCleanupSummary(msg);
+      onNotify('success', msg);
+    } else {
+      const msg = `${deletedNames.length} berhasil dihapus, ${failedNames.length} gagal: ${failedNames.join(', ')}.`;
+      setSampleCleanupSummary(msg);
+      onNotify('error', msg);
+    }
+  };
 
   // Period settings & custom questions form
   const [periodName, setPeriodName] = useState(period.name);
@@ -1779,8 +1842,57 @@ export function AdminSettingsTab({
         </div>
       </section>
 
-      {/* 4. Hapus Periode Ini / Reset Semua Data ke 0 */}
+      {/* 4. Pembersihan Data Contoh (@ifl.local), Hapus Periode Ini / Reset Semua Data ke 0 */}
       <section className={`${settingsGroup === 'all' || settingsGroup === 'danger' ? '' : 'hidden'} bg-[#FEF2F2] border border-[#FECACA] rounded-[24px] p-5 sm:p-6 space-y-4`}>
+        <div className="space-y-3 pb-4 border-b border-[#FECACA]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">
+                Pembersihan Data Contoh (<span className="font-mono">@ifl.local</span>)
+              </h3>
+              <p className="mt-1 text-xs text-[#991B1B]/85 leading-relaxed">
+                {sampleMembersInPeriod.length > 0
+                  ? `Ditemukan ${sampleMembersInPeriod.length} anggota dengan email berakhiran @ifl.local pada periode ini. Data lain tidak akan disentuh.`
+                  : 'Tidak ditemukan anggota data contoh (@ifl.local) pada periode ini.'}
+              </p>
+            </div>
+            {sampleMembersInPeriod.length > 0 && (
+              <button
+                type="button"
+                disabled={deletingSamples}
+                onClick={() => setConfirmDeleteSamples(true)}
+                className="min-h-[40px] px-4 rounded-xl border border-[#DC2626] bg-white hover:bg-[#FEE2E2] text-[#B91C1C] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Hapus Data Contoh ({sampleMembersInPeriod.length})</span>
+              </button>
+            )}
+          </div>
+
+          {sampleMembersInPeriod.length > 0 && (
+            <ul className="max-h-48 overflow-y-auto rounded-xl border border-[#FECACA] bg-white/85 divide-y divide-[#FEE2E2] text-xs">
+              {sampleMembersInPeriod.map((m) => (
+                <li
+                  key={m.id}
+                  className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-semibold text-[#0F2544]">{m.name}</span>
+                    <span className="text-[#52637A]"> · {m.role || '—'} · {m.department || '—'}</span>
+                  </div>
+                  <span className="font-mono text-[#991B1B]">{m.email}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {sampleCleanupSummary && (
+            <p className="text-xs font-medium text-[#0B6B63]">
+              {sampleCleanupSummary}
+            </p>
+          )}
+        </div>
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#FECACA]">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">Hapus Periode &ldquo;{period.name}&rdquo;</h3>
@@ -2267,6 +2379,20 @@ export function AdminSettingsTab({
         onConfirmDelete={handleConfirmResetAll}
         onClose={() => {
           if (!resettingAll) setConfirmResetAll(false);
+        }}
+      />
+
+      {/* Confirmation: Delete @ifl.local Sample Members Only */}
+      <ConfirmModal
+        open={confirmDeleteSamples}
+        title={`Hapus ${sampleMembersInPeriod.length} Anggota Data Contoh (@ifl.local)?`}
+        description={`Hanya anggota berikut yang akan dihapus beserta pembagian, kode akses, log login, dan raport miliknya: ${sampleMembersInPeriod.map((m) => `${m.name} (${m.email})`).join(', ')}. Anggota dan data lain di periode ini tidak akan tersentuh.`}
+        confirmLabel={deletingSamples ? 'Menghapus...' : `Ya, Hapus ${sampleMembersInPeriod.length} Data Contoh`}
+        danger
+        loading={deletingSamples}
+        onConfirm={() => void handleConfirmDeleteSampleMembers()}
+        onCancel={() => {
+          if (!deletingSamples) setConfirmDeleteSamples(false);
         }}
       />
     </div>

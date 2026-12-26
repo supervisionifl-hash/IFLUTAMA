@@ -36,7 +36,6 @@ import {
   createPeriod,
   listPeriods,
   loadAdminDashboardData,
-  seedSampleDataForPeriod,
   setActivePeriodId,
   syncLegacyPeriodDeadline,
 } from '../../lib/firestoreService';
@@ -133,7 +132,6 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
   const [dashboardData, setDashboardData] = useState<AdminDashboardData | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
 
   const [firstPeriodName, setFirstPeriodName] = useState(DEFAULT_PERIOD_NAME);
   const [firstPeriodDeadline, setFirstPeriodDeadline] = useState('');
@@ -255,20 +253,6 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
       onNotify('success', 'Periode aktif untuk anggota berhasil diperbarui.');
     } catch (err) {
       onNotify('error', formatReadableError(err));
-    }
-  };
-
-  const handleSeedSample = async () => {
-    if (!selectedPeriodId) return;
-    setSeeding(true);
-    try {
-      await seedSampleDataForPeriod(selectedPeriodId);
-      await refreshPeriod(selectedPeriodId);
-      onNotify('success', 'Data contoh (6 anggota dengan kode acak XXXX-XXXX-XXXX) berhasil dimuat.');
-    } catch (err) {
-      onNotify('error', formatReadableError(err));
-    } finally {
-      setSeeding(false);
     }
   };
 
@@ -680,8 +664,6 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
               {tab === 'overview' && (
                 <AdminOverviewTab
                   data={dashboardData}
-                  seeding={seeding}
-                  onSeedSample={handleSeedSample}
                   onGoToData={() => {
                     setMembersSub('data');
                     selectTab('members');

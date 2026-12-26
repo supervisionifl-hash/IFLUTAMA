@@ -39,8 +39,6 @@ export type OverviewQuickTarget =
 
 interface AdminOverviewTabProps {
   data: AdminDashboardData;
-  seeding: boolean;
-  onSeedSample: () => void;
   onGoToData: () => void;
   onNavigate?: (target: OverviewQuickTarget) => void;
   onRefresh: () => Promise<void>;
@@ -50,8 +48,6 @@ interface AdminOverviewTabProps {
 
 export function AdminOverviewTab({
   data,
-  seeding,
-  onSeedSample,
   onGoToData,
   onNavigate,
   onRefresh,
@@ -467,23 +463,15 @@ export function AdminOverviewTab({
           <p className="mt-2 text-[16px] text-[#4A5D75] max-w-lg mx-auto leading-relaxed">
             Unggah file <span className="font-mono text-[14px]">anggota.csv</span> dan{' '}
             <span className="font-mono text-[14px]">pembagian.csv</span> di menu{' '}
-            <strong>Anggota</strong>, atau coba muat data contoh dulu.
+            <strong>Anggota</strong> untuk mulai mengisi data periode ini.
           </p>
-          <div className="mt-6 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+          <div className="mt-6 flex items-center justify-center">
             <button
               type="button"
               onClick={onGoToData}
               className="ios-btn ios-btn-navy"
             >
               Buka Menu Anggota
-            </button>
-            <button
-              type="button"
-              disabled={seeding}
-              onClick={onSeedSample}
-              className="ios-btn ios-btn-secondary text-[#0B6B63]"
-            >
-              {seeding ? 'Memuat contoh...' : 'Muat Data Contoh (6 Anggota)'}
             </button>
           </div>
         </section>

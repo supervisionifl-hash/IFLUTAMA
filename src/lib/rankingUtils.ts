@@ -210,6 +210,88 @@ export function getPublishedRaportsSignature(
   return entries.join('|');
 }
 
+export interface IncludeAllCandidate {
+  memberId: string;
+  name: string;
+  department: string;
+  score: number;
+  reason: 'excluded' | 'incomplete' | 'both';
+}
+
+/**
+ * Mengembalikan daftar anggota yang akan diikutkan oleh tombol "Ikutkan Semua":
+ * - Anggota yang dikecualikan manual ATAU raport-nya berstatus belum lengkap
+ * - Wajib sudah memiliki nilai akhir numerik di raport terbit
+ * - Anggota berkategori "tidak_dinilai" tetap TIDAK diikutkan
+ */
+export function getIncludeAllCandidates(params: {
+  members: AdminMember[];
+  publishedByCodeHash: Record<string, PublishedRaport>;
+  config: RankingConfig;
+}): IncludeAllCandidate[] {
+  const { members, publishedByCodeHash, config } = params;
+  const raportByMemberId = new Map<string, PublishedRaport>();
+  for (const r of Object.values(publishedByCodeHash)) {
+    if (r.status === 'published') {
+      raportByMemberId.set(r.memberId, r);
+    }
+  }
+
+  const candidates: IncludeAllCandidate[] = [];
+  for (const member of members) {
+    if (member.kategori === 'tidak_dinilai') continue;
+    const raport = raportByMemberId.get(member.id) ?? publishedByCodeHash[member.codeHash];
+    if (!raport || raport.status !== 'published') continue;
+    const score = getEffectiveMemberScore(raport);
+    if (score === null) continue;
+
+    const override = config.memberOverrides[member.id];
+    const isExcluded = Boolean(override?.excluded);
+    const isIncompleteUnincluded = Boolean(
+      raport.incompleteData && !config.includeIncompleteByDefault && !override?.includeIncomplete
+    );
+    if (!isExcluded && !isIncompleteUnincluded) continue;
+
+    const reason: IncludeAllCandidate['reason'] =
+      isExcluded && isIncompleteUnincluded
+        ? 'both'
+        : isExcluded
+          ? 'excluded'
+          : 'incomplete';
+
+    candidates.push({
+      memberId: member.id,
+      name: member.name,
+      department: (member.department || '').trim(),
+      score,
+      reason,
+    });
+  }
+  return candidates.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+}
+
+/**
+ * Menghasilkan konfigurasi peringkat baru dengan seluruh kandidat diikutkan.
+ */
+export function applyIncludeAllOverrides(
+  config: RankingConfig,
+  candidates: IncludeAllCandidate[]
+): RankingConfig {
+  const nextMemberOverrides = { ...config.memberOverrides };
+  for (const c of candidates) {
+    const prev = nextMemberOverrides[c.memberId];
+    nextMemberOverrides[c.memberId] = {
+      ...prev,
+      excluded: false,
+      ...(c.reason === 'incomplete' || c.reason === 'both' ? { includeIncomplete: true } : {}),
+    };
+  }
+  return {
+    ...config,
+    memberOverrides: nextMemberOverrides,
+  };
+}
+
 function makeMemberRankItem(
   member: AdminMember,
   level: MemberLevel | '',

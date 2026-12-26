@@ -460,6 +460,48 @@ export async function unpublishRaportSnapshot(
   }
 }
 
+export interface UnpublishTarget {
+  memberId: string;
+  memberName: string;
+  codeHash: string;
+}
+
+export interface UnpublishFailure extends UnpublishTarget {
+  reason: string;
+}
+
+/**
+ * Menarik (batal terbitkan) daftar snapshot raport dari `published_raports/{codeHash}` satu per satu
+ * dengan laporan progres serta daftar kegagalan per anggota agar bisa diulangi tanpa menghapus
+ * nilai, KPI, kehadiran, atau jawaban penilaian.
+ */
+export async function unpublishRaportSnapshotsWithProgress(
+  periodId: string,
+  targets: UnpublishTarget[],
+  onProgress?: (progress: { done: number; total: number; currentName: string }) => void
+): Promise<{ succeeded: UnpublishTarget[]; failed: UnpublishFailure[] }> {
+  const succeeded: UnpublishTarget[] = [];
+  const failed: UnpublishFailure[] = [];
+  const total = targets.length;
+
+  for (let i = 0; i < total; i++) {
+    const target = targets[i];
+    onProgress?.({ done: i, total, currentName: target.memberName });
+    try {
+      await deleteDoc(doc(db, 'periods', periodId, 'published_raports', target.codeHash));
+      succeeded.push(target);
+    } catch (err) {
+      failed.push({
+        ...target,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+    onProgress?.({ done: i + 1, total, currentName: target.memberName });
+  }
+
+  return { succeeded, failed };
+}
+
 // ============================================================
 // ATTENDANCE EVENTS & MEETINGS (ADMIN ONLY)
 // ============================================================

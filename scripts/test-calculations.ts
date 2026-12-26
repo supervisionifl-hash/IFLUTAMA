@@ -21,10 +21,12 @@ import {
   utcDateKey,
 } from '../src/lib/utils';
 import {
+  applyIncludeAllOverrides,
   buildPublishedMemberRankingSnapshot,
   computeRankings,
   DEFAULT_RANKING_CONFIG,
   detectMemberLevel,
+  getIncludeAllCandidates,
 } from '../src/lib/rankingUtils';
 import type {
   AdminMember,
@@ -799,6 +801,56 @@ function testRankingsCoreCategoriesAndRules() {
   console.log('✓ Peringkat: 5 kategori, nilai seri, ED, incomplete, 2 rumus dept, override manual, & pemotongan top3/showScores');
 }
 
+function testIncludeAllRankingsRule() {
+  const ed = makeMember({ id: 'ed', codeHash: 'h-ed', name: 'ED', role: 'Executive Director', department: '', level: 'Executive Director' });
+  const excluded = makeMember({ id: 'ex', codeHash: 'h-ex', name: 'Excluded', department: 'HRD', role: 'Staff', level: 'Staff' });
+  const inc = makeMember({ id: 'inc', codeHash: 'h-inc', name: 'Incomplete', department: 'HRD', role: 'Staff', level: 'Staff' });
+  const incNull = makeMember({ id: 'null', codeHash: 'h-null', name: 'NoScore', department: 'HRD', role: 'Staff', level: 'Staff' });
+  const td = makeMember({ id: 'td', codeHash: 'h-td', name: 'TidakDinilai', department: 'HRD', role: 'Staff', level: 'Staff', kategori: 'tidak_dinilai' });
+
+  const publishedMap: Record<string, PublishedRaport> = {
+    'h-ed': makePublishedRaport(ed, 95, true),
+    'h-ex': makePublishedRaport(excluded, 88, false),
+    'h-inc': makePublishedRaport(inc, 75, true),
+    'h-null': { ...makePublishedRaport(incNull, 0, true), finalScore: null },
+    'h-td': makePublishedRaport(td, 99, false),
+  };
+
+  const cfg: RankingConfig = {
+    ...DEFAULT_RANKING_CONFIG,
+    memberOverrides: {
+      ex: { excluded: true, note: 'test' },
+    },
+  };
+
+  const candidates = getIncludeAllCandidates({
+    members: [ed, excluded, inc, incNull, td],
+    publishedByCodeHash: publishedMap,
+    config: cfg,
+  });
+
+  const candidateIds = candidates.map((c) => c.memberId).sort();
+  assert.deepEqual(candidateIds, ['ed', 'ex', 'inc']);
+
+  const nextCfg = applyIncludeAllOverrides(cfg, candidates);
+  const computed = computeRankings({
+    members: [ed, excluded, inc, incNull, td],
+    publishedByCodeHash: publishedMap,
+    config: nextCfg,
+  });
+
+  // Semua 3 kandidat masuk Anggota Terbaik, tidak_dinilai & null score tetap tidak masuk
+  assert.deepEqual(
+    computed.anggotaTerbaik.map((x) => x.memberId),
+    ['ed', 'ex', 'inc']
+  );
+  // ED tetap HANYA di Anggota Terbaik (bukan Direktur, Staff, atau Departemen)
+  assert.equal(computed.direkturTerbaik.length, 0);
+  assert.equal(computed.departemenTerbaik[0].memberCount, 2);
+
+  console.log('✓ Ikutkan Semua: menyertakan dikecualikan/belum lengkap bernilai akhir, tidak_dinilai & null tetap dikecualikan, ED tetap hanya di Anggota Terbaik');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -810,4 +862,5 @@ testCsvFormulaNeutralization();
 testLoginLogDocId();
 testLevelDetectionStrict();
 testRankingsCoreCategoriesAndRules();
+testIncludeAllRankingsRule();
 console.log('\nSemua tes unit lulus!');

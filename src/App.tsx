@@ -220,7 +220,7 @@ export default function App() {
       } else if (target === 'raters') {
         setMemberScreen('raters');
       } else if (target === 'rankings') {
-        setMemberScreen(bundle.rankingSnapshot ? 'rankings' : 'profile');
+        setMemberScreen('rankings');
       } else if (target === 'profile') {
         setMemberScreen('raport');
       } else {
@@ -250,7 +250,7 @@ export default function App() {
             onSuccess={handleMemberLoginSuccess}
             onOpenAdmin={() => navigate('/admin')}
           />
-        ) : memberScreen === 'rankings' && bundle.rankingSnapshot ? (
+        ) : memberScreen === 'rankings' ? (
           <Suspense fallback={<AppBootSkeleton />}>
             <MemberRankingsView
               period={bundle.period}
