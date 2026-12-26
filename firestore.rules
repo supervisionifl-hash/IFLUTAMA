@@ -514,6 +514,24 @@ service cloud.firestore {
       allow delete: if isAdmin() && docId == 'main';
     }
 
+    // Customizable email visual templates & copy (ADMIN ONLY, no list)
+    function isValidEmailSettings(data) {
+      return data.keys().hasAll(['theme', 'invitation', 'raport', 'reminder', 'updatedAt'])
+        && data.keys().hasOnly(['theme', 'invitation', 'raport', 'reminder', 'updatedAt'])
+        && data.theme is map && data.theme.size() <= 30
+        && data.invitation is map && data.invitation.size() <= 20
+        && data.raport is map && data.raport.size() <= 20
+        && data.reminder is map && data.reminder.size() <= 20
+        && data.updatedAt == request.time;
+    }
+
+    match /email_settings/{docId} {
+      allow get: if isAdmin() && docId == 'main';
+      allow list: if false;
+      allow create, update: if isAdmin() && docId == 'main' && isValidEmailSettings(incoming());
+      allow delete: if isAdmin() && docId == 'main';
+    }
+
     // Periods & subcollections
     match /periods/{periodId} {
       allow get: if isValidId(periodId);
@@ -605,6 +623,22 @@ service cloud.firestore {
 
       // Email delivery status logs per member (ADMIN ONLY)
       match /email_logs/{memberId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(memberId)
+          && incoming().keys().hasAll(['memberId', 'status', 'sentTo', 'error', 'updatedAt'])
+          && incoming().keys().hasOnly(['memberId', 'status', 'sentTo', 'error', 'updatedAt'])
+          && incoming().memberId == memberId
+          && incoming().status is string && incoming().status in ['sent', 'tidak terkirim', 'failed']
+          && incoming().sentTo is string && incoming().sentTo.size() <= 200
+          && incoming().error is string && incoming().error.size() <= 300
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
+
+      // Published raport email notification delivery logs per member (ADMIN ONLY)
+      match /raport_email_logs/{memberId} {
         allow get, list: if isAdmin();
         allow create, update: if isAdmin()
           && isValidId(periodId)

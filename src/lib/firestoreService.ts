@@ -1908,6 +1908,46 @@ export async function saveEmailLog(params: {
   }
 }
 
+export async function loadRaportEmailLogs(periodId: string): Promise<Record<string, EmailLog>> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'periods', periodId, 'raport_email_logs'), limit(1000))
+    );
+    const out: Record<string, EmailLog> = {};
+    for (const d of snap.docs) {
+      out[d.id] = d.data() as EmailLog;
+    }
+    return out;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `periods/${periodId}/raport_email_logs`);
+  }
+}
+
+export async function saveRaportEmailLog(params: {
+  periodId: string;
+  memberId: string;
+  status: EmailLogStatus;
+  sentTo: string;
+  error?: string;
+}): Promise<void> {
+  const { periodId, memberId, status, sentTo, error = '' } = params;
+  try {
+    await setDoc(doc(db, 'periods', periodId, 'raport_email_logs', memberId), {
+      memberId,
+      status,
+      sentTo: sentTo.slice(0, 200),
+      error: error.slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `periods/${periodId}/raport_email_logs/${memberId}`
+    );
+  }
+}
+
 export async function deleteSingleMember(params: {
   periodId: string;
   targetMember: AdminMember;
@@ -1988,6 +2028,7 @@ export async function resetAllPeriodData(periodId: string): Promise<void> {
     'rating_status',
     'responses',
     'email_logs',
+    'raport_email_logs',
     'raport_config',
     'raport_inputs',
     'published_raports',
@@ -2044,6 +2085,7 @@ export async function resetEverythingToZero(): Promise<void> {
     'rating_status',
     'responses',
     'email_logs',
+    'raport_email_logs',
     'raport_config',
     'raport_inputs',
     'published_raports',

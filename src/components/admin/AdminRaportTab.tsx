@@ -26,6 +26,7 @@ import { useBranding } from '../../lib/BrandingContext';
 import { useCopy } from '../../lib/CopyContext';
 import { getPdfCopySubset } from '../../lib/copyDefaults';
 import { Modal } from '../Modal';
+import { ConfirmModal } from '../ConfirmModal';
 import { ContentCardSkeleton } from '../Skeleton';
 import {
   clearCachedGmailToken,
@@ -33,6 +34,19 @@ import {
   getCachedGmailToken,
 } from '../../lib/adminAuth';
 import { formatReadableError } from '../../lib/firebase';
+import {
+  cloneDefaultEmailSettings,
+  fetchEmailSettings,
+  type EmailSettingsDoc,
+} from '../../lib/emailConfig';
+import { loadRaportEmailLogs, saveRaportEmailLog } from '../../lib/firestoreService';
+import {
+  buildRaportPublishedEmail,
+  GmailAuthExpiredError,
+  isValidRecipientEmail,
+  MAX_EMAILS_PER_RUN,
+  sendRaportEmailViaGmail,
+} from '../../lib/gmailService';
 import {
   computeDirmanRecap,
   computeEventRecaps,
@@ -85,6 +99,7 @@ import type {
   AttendanceMeeting,
   ComputedRaport,
   DepartmentDriveLinks,
+  EmailLog,
   GradeThreshold,
   MemberCategory,
   ParsedKpiCsvRow,
@@ -94,6 +109,7 @@ import type {
   RaportInput,
 } from '../../lib/types';
 import { downloadCsvFile } from '../../lib/utils';
+import { AdminEmailTemplateEditor } from './AdminEmailTemplateEditor';
 import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
 
 interface AdminRaportTabProps {
@@ -184,6 +200,23 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   const [confirmPublishTarget, setConfirmPublishTarget] = useState<ComputedRaport | null>(null);
   const [confirmPublishAll, setConfirmPublishAll] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [sendEmailAfterPublish, setSendEmailAfterPublish] = useState(false);
+
+  // Raport published email notifications
+  const [raportEmailLogs, setRaportEmailLogs] = useState<Record<string, EmailLog>>({});
+  const [emailSettings, setEmailSettings] = useState<EmailSettingsDoc>(() =>
+    cloneDefaultEmailSettings()
+  );
+  const [portalUrl, setPortalUrl] = useState(() => window.location.origin);
+  const [gmailConnected, setGmailConnected] = useState(() => Boolean(getCachedGmailToken()));
+  const [connectingGmail, setConnectingGmail] = useState(false);
+  const [emailTemplateOpen, setEmailTemplateOpen] = useState(false);
+  const [previewEmailTarget, setPreviewEmailTarget] = useState<ComputedRaport | null>(null);
+  const [singleEmailTarget, setSingleEmailTarget] = useState<ComputedRaport | null>(null);
+  const [confirmBulkEmail, setConfirmBulkEmail] = useState(false);
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
+  const [bulkEmailSending, setBulkEmailSending] = useState(false);
+  const [bulkEmailProgress, setBulkEmailProgress] = useState<string | null>(null);
 
   // PDF preview & ZIP export
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
@@ -195,18 +228,22 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const [cfg, inp, pub, evs, mtgs] = await Promise.all([
+        const [cfg, inp, pub, evs, mtgs, rLogs, eSettings] = await Promise.all([
           getRaportConfig(period.id),
           loadAllRaportInputs(period.id),
           loadAllPublishedRaports(period.id),
           loadAttendanceEvents(period.id),
           loadAttendanceMeetings(period.id),
+          loadRaportEmailLogs(period.id).catch(() => ({} as Record<string, EmailLog>)),
+          fetchEmailSettings().catch(() => cloneDefaultEmailSettings()),
         ]);
         setConfig(cfg);
         setInputs(inp);
         setPublishedMap(pub);
         setEvents(evs);
         setMeetings(mtgs);
+        setRaportEmailLogs(rLogs);
+        setEmailSettings(eSettings);
       } catch (err) {
         onNotify('error', formatReadableError(err));
       } finally {
@@ -268,6 +305,31 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     }
     return { total: computedList.length, published, draft, incomplete };
   }, [computedList, publishedMap]);
+
+  const raportEmailSummary = useMemo(() => {
+    let sent = 0;
+    let pending = 0;
+    let missing = 0;
+    let failed = 0;
+    for (const c of computedList) {
+      if (!publishedMap[c.member.id]) continue;
+      const log = raportEmailLogs[c.member.id];
+      if (!log) pending++;
+      else if (log.status === 'sent') sent++;
+      else if (log.status === 'tidak terkirim') missing++;
+      else if (log.status === 'failed') failed++;
+    }
+    return { sent, pending, missing, failed };
+  }, [computedList, publishedMap, raportEmailLogs]);
+
+  const unsentPublishedTargets = useMemo(
+    () =>
+      computedList.filter((c) => {
+        if (!publishedMap[c.member.id]) return false;
+        return raportEmailLogs[c.member.id]?.status !== 'sent';
+      }),
+    [computedList, publishedMap, raportEmailLogs]
+  );
 
   const unfilledMandatory = useMemo(
     () => getUnfilledMandatoryMeetings({ members, meetings: sortedMeetings }),
@@ -585,8 +647,265 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     }
   };
 
+  // --- Gmail notification helpers ---
+  const ensureGmailToken = async (): Promise<string | null> => {
+    const existing = getCachedGmailToken();
+    if (existing) {
+      setGmailConnected(true);
+      return existing;
+    }
+    setConnectingGmail(true);
+    try {
+      const freshToken = await connectGmailWithPopup();
+      setGmailConnected(true);
+      return freshToken;
+    } catch (err) {
+      onNotify('error', formatReadableError(err));
+      return null;
+    } finally {
+      setConnectingGmail(false);
+    }
+  };
+
+  const handleConnectGmail = async () => {
+    const token = await ensureGmailToken();
+    if (token) {
+      onNotify('success', 'Gmail berhasil dihubungkan dan siap mengirim pemberitahuan raport.');
+    }
+  };
+
+  const sendBulkRaportEmailsForSnapshots = async (
+    items: Array<{ computed: ComputedRaport; snapshot: PublishedRaport }>
+  ) => {
+    const batch = items.slice(0, MAX_EMAILS_PER_RUN);
+    if (batch.length === 0) {
+      onNotify('success', 'Seluruh raport terbit sudah dikirimi email pemberitahuan.');
+      return;
+    }
+
+    const token = await ensureGmailToken();
+    if (!token) return;
+
+    const cleanUrl = portalUrl.trim() || window.location.origin;
+    setBulkEmailSending(true);
+    let terkirim = 0;
+    let tidakTerkirim = 0;
+    let gagal = 0;
+    let authExpired = false;
+    const patched: Record<string, EmailLog> = {};
+
+    for (let i = 0; i < batch.length; i++) {
+      const { computed, snapshot } = batch[i];
+      const m = computed.member;
+      setBulkEmailProgress(`Mengirim email raport ${i + 1} / ${batch.length} (${m.name})...`);
+
+      if (!isValidRecipientEmail(m.email)) {
+        const errorMsg = 'Email belum diisi atau tidak valid';
+        await saveRaportEmailLog({
+          periodId: period.id,
+          memberId: m.id,
+          status: 'tidak terkirim',
+          sentTo: m.email,
+          error: errorMsg,
+        });
+        patched[m.id] = {
+          memberId: m.id,
+          status: 'tidak terkirim',
+          sentTo: m.email,
+          error: errorMsg,
+        };
+        tidakTerkirim++;
+        continue;
+      }
+
+      try {
+        await sendRaportEmailViaGmail({
+          accessToken: token,
+          member: m,
+          snapshot,
+          portalUrl: cleanUrl,
+          periodName: period.name,
+          emailSettings,
+        });
+        await saveRaportEmailLog({
+          periodId: period.id,
+          memberId: m.id,
+          status: 'sent',
+          sentTo: m.email,
+          error: '',
+        });
+        patched[m.id] = {
+          memberId: m.id,
+          status: 'sent',
+          sentTo: m.email,
+          error: '',
+        };
+        terkirim++;
+      } catch (err) {
+        if (err instanceof GmailAuthExpiredError) {
+          clearCachedGmailToken();
+          setGmailConnected(false);
+          authExpired = true;
+          break;
+        }
+        const msg = formatReadableError(err);
+        await saveRaportEmailLog({
+          periodId: period.id,
+          memberId: m.id,
+          status: 'failed',
+          sentTo: m.email,
+          error: msg,
+        });
+        patched[m.id] = {
+          memberId: m.id,
+          status: 'failed',
+          sentTo: m.email,
+          error: msg,
+        };
+        gagal++;
+      }
+    }
+
+    setBulkEmailSending(false);
+    setBulkEmailProgress(null);
+    setConfirmBulkEmail(false);
+    if (Object.keys(patched).length > 0) {
+      setRaportEmailLogs((prev) => ({ ...prev, ...patched }));
+    }
+
+    if (authExpired) {
+      onNotify(
+        'error',
+        `Sesi Gmail berakhir setelah mengirim ${terkirim} email. Hubungkan ulang Gmail untuk melanjutkan.`
+      );
+      return;
+    }
+
+    const parts = [`${terkirim} terkirim`];
+    if (tidakTerkirim > 0) parts.push(`${tidakTerkirim} tidak terkirim`);
+    if (gagal > 0) parts.push(`${gagal} gagal`);
+    const more =
+      items.length > MAX_EMAILS_PER_RUN
+        ? ` (sisa ${items.length - MAX_EMAILS_PER_RUN} lagi — klik lagi)`
+        : '';
+    onNotify(
+      gagal > 0 ? 'error' : 'success',
+      `Email raport selesai: ${parts.join(', ')}${more}.`
+    );
+  };
+
+  const handleConfirmSingleRaportEmail = async () => {
+    const target = singleEmailTarget;
+    if (!target) return;
+    const pub = publishedMap[target.member.id];
+    if (!pub) {
+      setSingleEmailTarget(null);
+      onNotify('error', 'Terbitkan raport terlebih dahulu sebelum mengirim email.');
+      return;
+    }
+    const cleanUrl = portalUrl.trim() || window.location.origin;
+
+    if (!isValidRecipientEmail(target.member.email)) {
+      const errorMsg = 'Email belum diisi atau tidak valid';
+      await saveRaportEmailLog({
+        periodId: period.id,
+        memberId: target.member.id,
+        status: 'tidak terkirim',
+        sentTo: target.member.email,
+        error: errorMsg,
+      });
+      setRaportEmailLogs((prev) => ({
+        ...prev,
+        [target.member.id]: {
+          memberId: target.member.id,
+          status: 'tidak terkirim',
+          sentTo: target.member.email,
+          error: errorMsg,
+        },
+      }));
+      setSingleEmailTarget(null);
+      onNotify(
+        'error',
+        `Email ${target.member.name} belum valid — ditandai "tidak terkirim".`
+      );
+      return;
+    }
+
+    const token = await ensureGmailToken();
+    if (!token) {
+      setSingleEmailTarget(null);
+      return;
+    }
+
+    setSendingEmailId(target.member.id);
+    try {
+      await sendRaportEmailViaGmail({
+        accessToken: token,
+        member: target.member,
+        snapshot: pub,
+        portalUrl: cleanUrl,
+        periodName: period.name,
+        emailSettings,
+      });
+      await saveRaportEmailLog({
+        periodId: period.id,
+        memberId: target.member.id,
+        status: 'sent',
+        sentTo: target.member.email,
+        error: '',
+      });
+      setRaportEmailLogs((prev) => ({
+        ...prev,
+        [target.member.id]: {
+          memberId: target.member.id,
+          status: 'sent',
+          sentTo: target.member.email,
+          error: '',
+        },
+      }));
+      setSingleEmailTarget(null);
+      onNotify('success', `Email pemberitahuan raport terkirim ke ${target.member.email}.`);
+    } catch (err) {
+      if (err instanceof GmailAuthExpiredError) {
+        clearCachedGmailToken();
+        setGmailConnected(false);
+      }
+      const msg = formatReadableError(err);
+      await saveRaportEmailLog({
+        periodId: period.id,
+        memberId: target.member.id,
+        status: 'failed',
+        sentTo: target.member.email,
+        error: msg,
+      });
+      setRaportEmailLogs((prev) => ({
+        ...prev,
+        [target.member.id]: {
+          memberId: target.member.id,
+          status: 'failed',
+          sentTo: target.member.email,
+          error: msg,
+        },
+      }));
+      setSingleEmailTarget(null);
+      onNotify('error', `Gagal mengirim ke ${target.member.email}: ${msg}`);
+    } finally {
+      setSendingEmailId(null);
+    }
+  };
+
+  const handleConfirmBulkRaportEmail = async () => {
+    const items = unsentPublishedTargets
+      .map((computed) => {
+        const snapshot = publishedMap[computed.member.id];
+        return snapshot ? { computed, snapshot } : null;
+      })
+      .filter((x): x is { computed: ComputedRaport; snapshot: PublishedRaport } => Boolean(x));
+    await sendBulkRaportEmailsForSnapshots(items);
+  };
+
   // --- Publish / Unpublish ---
-  const executePublishList = async (targets: ComputedRaport[]) => {
+  const executePublishList = async (targets: ComputedRaport[], shouldSendEmail = false) => {
     setPublishing(true);
     try {
       const snapshots = targets.map((computed) =>
@@ -602,6 +921,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       await publishRaportSnapshots(period.id, snapshots);
       setConfirmPublishTarget(null);
       setConfirmPublishAll(false);
+      setSendEmailAfterPublish(false);
       await reloadAll(true);
       onNotify(
         'success',
@@ -609,6 +929,11 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
           ? `Raport "${targets[0].member.name}" berhasil diterbitkan.`
           : `${targets.length} raport berhasil diterbitkan.`
       );
+      if (shouldSendEmail) {
+        await sendBulkRaportEmailsForSnapshots(
+          targets.map((computed, idx) => ({ computed, snapshot: snapshots[idx] }))
+        );
+      }
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
@@ -1105,6 +1430,53 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             </div>
           )}
 
+          {bulkEmailProgress && (
+            <div className="p-3 rounded-xl bg-[#ECFDF9] border border-[#99F6E4] text-xs font-semibold text-[#0B6B63]">
+              {bulkEmailProgress}
+            </div>
+          )}
+
+          {stats.published > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 rounded-xl bg-[#F8FAFC] border border-[#DCE3EC] text-xs text-[#4A607A]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+                <span className="font-semibold text-[#0F2544]">Email Raport:</span>
+                <span>
+                  Terkirim: <strong className="text-[#0F766E]">{raportEmailSummary.sent}</strong>
+                </span>
+                <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                <span>
+                  Belum dikirim: <strong className="text-[#0F2544]">{raportEmailSummary.pending}</strong>
+                </span>
+                <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                <span>
+                  Tidak terkirim: <strong className="text-[#B45309]">{raportEmailSummary.missing}</strong>
+                </span>
+                <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
+                <span>
+                  Gagal: <strong className="text-[#B91C1C]">{raportEmailSummary.failed}</strong>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {gmailConnected ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#0F766E]">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Gmail Siap</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={connectingGmail}
+                    onClick={handleConnectGmail}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Mail className="w-3 h-3" />
+                    <span>{connectingGmail ? 'Menghubungkan...' : 'Hubungkan Gmail'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Toolbar */}
           <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -1200,8 +1572,35 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
               </button>
               <button
                 type="button"
+                onClick={() => setEmailTemplateOpen(true)}
+                className="min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F2544] inline-flex items-center gap-1.5 cursor-pointer"
+                title="Atur gaya tampilan dan tulisan email pemberitahuan raport"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#0D9488]" />
+                <span>Template Email</span>
+              </button>
+              {stats.published > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkEmailSending || unsentPublishedTargets.length === 0}
+                  onClick={() => setConfirmBulkEmail(true)}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>
+                    {bulkEmailSending
+                      ? 'Mengirim...'
+                      : `Kirim Email (${Math.min(unsentPublishedTargets.length, MAX_EMAILS_PER_RUN)})`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
                 disabled={computedList.length === 0 || publishing}
-                onClick={() => setConfirmPublishAll(true)}
+                onClick={() => {
+                  setSendEmailAfterPublish(false);
+                  setConfirmPublishAll(true);
+                }}
                 className="min-h-[40px] px-4 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
@@ -1320,6 +1719,41 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                             ) : (
                               <span className="font-semibold text-[#64748B]">Draf</span>
                             )}
+                            {pub && (() => {
+                              const eLog = raportEmailLogs[c.member.id];
+                              if (eLog?.status === 'sent') {
+                                return (
+                                  <span className="block text-[10px] font-semibold text-[#0F766E] mt-0.5">
+                                    Email terkirim
+                                  </span>
+                                );
+                              }
+                              if (eLog?.status === 'tidak terkirim') {
+                                return (
+                                  <span
+                                    className="block text-[10px] font-semibold text-[#B45309] mt-0.5"
+                                    title={eLog.error || 'Email belum diisi atau tidak valid'}
+                                  >
+                                    Email tidak terkirim
+                                  </span>
+                                );
+                              }
+                              if (eLog?.status === 'failed') {
+                                return (
+                                  <span
+                                    className="block text-[10px] font-semibold text-[#B91C1C] mt-0.5"
+                                    title={eLog.error || 'Gagal mengirim email'}
+                                  >
+                                    Email gagal
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="block text-[10px] text-[#64748B] mt-0.5">
+                                  Email belum dikirim
+                                </span>
+                              );
+                            })()}
                             {hasChanges && (
                               <span className="block text-[10px] font-semibold text-[#B45309] mt-0.5">
                                 Ada perubahan (terbit ulang)
@@ -1368,6 +1802,19 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                                 <>
                                   <button
                                     type="button"
+                                    disabled={sendingEmailId === c.member.id || bulkEmailSending}
+                                    onClick={() => setSingleEmailTarget(c)}
+                                    className="min-h-[30px] w-[30px] rounded-lg border border-[#99F6E4] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                    title={
+                                      raportEmailLogs[c.member.id]?.status === 'sent'
+                                        ? 'Kirim ulang email pemberitahuan raport'
+                                        : 'Kirim email pemberitahuan raport'
+                                    }
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => handleUnpublish(c)}
                                     className="min-h-[30px] px-2 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-[11px] font-semibold cursor-pointer"
                                   >
@@ -1379,6 +1826,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                                   type="button"
                                   disabled={publishing}
                                   onClick={() => {
+                                    setSendEmailAfterPublish(false);
                                     if (c.incompleteData || unfilledByMemberId.has(c.member.id)) {
                                       setConfirmPublishTarget(c);
                                     } else {
@@ -2489,11 +2937,18 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             </button>
             <button
               type="button"
-              onClick={() => confirmPublishTarget && executePublishList([confirmPublishTarget])}
+              onClick={() =>
+                confirmPublishTarget &&
+                executePublishList([confirmPublishTarget], sendEmailAfterPublish)
+              }
               disabled={publishing}
               className="ios-btn ios-btn-navy w-full sm:w-auto"
             >
-              {publishing ? 'Memproses...' : 'Ya, Tetap Terbitkan'}
+              {publishing
+                ? 'Memproses...'
+                : sendEmailAfterPublish
+                  ? 'Terbitkan & Kirim Email'
+                  : 'Ya, Tetap Terbitkan'}
             </button>
           </div>
         }
@@ -2543,6 +2998,20 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                   <p className="text-xs">Jika tetap diterbitkan, nilai kosong tersebut dihitung 0.</p>
                 </div>
               )}
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#ECFDF9] border border-[#99F6E4] cursor-pointer text-xs text-[#0B6B63]">
+                <input
+                  type="checkbox"
+                  checked={sendEmailAfterPublish}
+                  onChange={(e) => setSendEmailAfterPublish(e.target.checked)}
+                  className="mt-0.5 rounded accent-[#0D9488]"
+                />
+                <span>
+                  <strong className="block">Kirim email pemberitahuan setelah terbit</strong>
+                  Mengirim lewat akun Gmail Anda ke{' '}
+                  <span className="font-mono">{confirmPublishTarget.member.email || '(email kosong)'}</span>.
+                </span>
+              </label>
             </div>
           );
         })()}
@@ -2568,11 +3037,15 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             </button>
             <button
               type="button"
-              onClick={() => executePublishList(computedList)}
+              onClick={() => executePublishList(computedList, sendEmailAfterPublish)}
               disabled={publishing}
               className="ios-btn ios-btn-navy w-full sm:w-auto"
             >
-              {publishing ? 'Memproses...' : 'Ya, Terbitkan Semua'}
+              {publishing
+                ? 'Memproses...'
+                : sendEmailAfterPublish
+                  ? 'Terbitkan & Kirim Email'
+                  : 'Ya, Terbitkan Semua'}
             </button>
           </div>
         }
@@ -2630,8 +3103,186 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
               </ul>
             </div>
           )}
+
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#ECFDF9] border border-[#99F6E4] cursor-pointer text-xs text-[#0B6B63]">
+            <input
+              type="checkbox"
+              checked={sendEmailAfterPublish}
+              onChange={(e) => setSendEmailAfterPublish(e.target.checked)}
+              className="mt-0.5 rounded accent-[#0D9488]"
+            />
+            <span>
+              <strong className="block">Kirim email pemberitahuan setelah terbit</strong>
+              Mengirim notifikasi raport ke anggota melalui akun Gmail Anda (maks.{' '}
+              {MAX_EMAILS_PER_RUN} anggota per klik; sisanya bisa dilanjutkan lewat tombol Kirim Email).
+            </span>
+          </label>
         </div>
       </Modal>
+
+      {/* Email Template Customizer Modal */}
+      <Modal
+        open={emailTemplateOpen}
+        onClose={() => setEmailTemplateOpen(false)}
+        title="Template & Tulisan Email"
+        subtitle="Sesuaikan gaya visual dan teks email pemberitahuan raport terbit maupun kode akses."
+        size="4xl"
+        zIndex={9994}
+      >
+        <AdminEmailTemplateEditor
+          settings={emailSettings}
+          sampleMember={
+            computedList[0]?.member ?? {
+              id: 'preview',
+              code: '7K3M-9P2X-4W8Q',
+              codeHash: '',
+              name: 'Nadia Pramudita',
+              role: 'Executive Director',
+              department: 'Board of Directors',
+              division: 'Executive',
+              email: 'nadia@ifl.org',
+              active: true,
+            }
+          }
+          periodName={period.name}
+          deadline={period.deadline}
+          portalUrl={portalUrl}
+          initialKind="raport"
+          onSaved={setEmailSettings}
+          onNotify={onNotify}
+        />
+      </Modal>
+
+      {/* Single Raport Email Preview Modal */}
+      <Modal
+        open={Boolean(previewEmailTarget)}
+        onClose={() => setPreviewEmailTarget(null)}
+        title="Pratinjau Email Raport Terbit"
+        subtitle={
+          previewEmailTarget
+            ? `Subjek: ${
+                buildRaportPublishedEmail({
+                  member: previewEmailTarget.member,
+                  snapshot: publishedMap[previewEmailTarget.member.id] ?? {
+                    version: 1,
+                    finalScore: previewEmailTarget.finalScore,
+                    grade: previewEmailTarget.grade,
+                    periodName: period.name,
+                  },
+                  portalUrl: portalUrl.trim() || window.location.origin,
+                  periodName: period.name,
+                  emailSettings,
+                }).subject
+              }`
+            : undefined
+        }
+        size="2xl"
+        zIndex={9998}
+        noBodyPadding
+        bodyClassName="bg-[#EEF2F7] p-3"
+      >
+        {previewEmailTarget && (
+          <iframe
+            title="Pratinjau Email Raport"
+            sandbox=""
+            srcDoc={
+              buildRaportPublishedEmail({
+                member: previewEmailTarget.member,
+                snapshot: publishedMap[previewEmailTarget.member.id] ?? {
+                  version: 1,
+                  finalScore: previewEmailTarget.finalScore,
+                  grade: previewEmailTarget.grade,
+                  periodName: period.name,
+                },
+                portalUrl: portalUrl.trim() || window.location.origin,
+                periodName: period.name,
+                emailSettings,
+              }).htmlBody
+            }
+            className="w-full h-[560px] rounded-xl bg-white border border-[#DCE3EC] block"
+          />
+        )}
+      </Modal>
+
+      {/* Confirm Single Raport Email */}
+      <Modal
+        open={Boolean(singleEmailTarget)}
+        onClose={() => {
+          if (!sendingEmailId) setSingleEmailTarget(null);
+        }}
+        title="Kirim Email Pemberitahuan Raport?"
+        size="md"
+        zIndex={9996}
+        busy={Boolean(sendingEmailId)}
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <button
+              type="button"
+              disabled={!singleEmailTarget}
+              onClick={() => singleEmailTarget && setPreviewEmailTarget(singleEmailTarget)}
+              className="ios-btn ios-btn-secondary w-full sm:w-auto inline-flex items-center justify-center gap-1.5"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Pratinjau</span>
+            </button>
+            <div className="flex flex-col-reverse sm:flex-row gap-2">
+              <button
+                type="button"
+                disabled={Boolean(sendingEmailId)}
+                onClick={() => setSingleEmailTarget(null)}
+                className="ios-btn ios-btn-secondary w-full sm:w-auto"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(sendingEmailId)}
+                onClick={handleConfirmSingleRaportEmail}
+                className="ios-btn ios-btn-navy w-full sm:w-auto"
+              >
+                {sendingEmailId ? 'Mengirim...' : 'Ya, Kirim Email'}
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {singleEmailTarget && (
+          <div className="space-y-3 text-sm text-[#334E68]">
+            <p>
+              Kirim pemberitahuan raport terbit milik{' '}
+              <strong className="text-[#0F2544]">{singleEmailTarget.member.name}</strong> ke alamat{' '}
+              <strong className="font-mono text-xs text-[#0F2544]">
+                {singleEmailTarget.member.email || '(kosong)'}
+              </strong>{' '}
+              melalui akun Gmail Anda.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-[#334E68] mb-1">
+                Tautan Portal pada Email
+              </label>
+              <input
+                type="url"
+                value={portalUrl}
+                onChange={(e) => setPortalUrl(e.target.value)}
+                className="w-full min-h-[38px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs font-mono text-[#0F2544]"
+              />
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Confirm Bulk Raport Email */}
+      <ConfirmModal
+        open={confirmBulkEmail}
+        title="Kirim Email Raport ke Anggota Belum Terkirim?"
+        description={`Akan memproses ${Math.min(unsentPublishedTargets.length, MAX_EMAILS_PER_RUN)} anggota yang raportnya sudah terbit dan belum berstatus "Email terkirim" (maks. ${MAX_EMAILS_PER_RUN} per klik) melalui akun Gmail Anda. Anggota dengan email kosong/tidak valid ditandai "tidak terkirim". Tautan: ${portalUrl.trim() || window.location.origin}`}
+        confirmLabel="Ya, Kirim Email"
+        loading={bulkEmailSending}
+        onConfirm={handleConfirmBulkRaportEmail}
+        onCancel={() => {
+          if (!bulkEmailSending) setConfirmBulkEmail(false);
+        }}
+      />
     </div>
   );
 }

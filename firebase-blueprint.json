@@ -527,6 +527,34 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "EmailSettings": {
+      "title": "EmailSettings",
+      "description": "Pengaturan tampilan template dan teks kustom untuk email kode akses, raport terbit, dan pengingat. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": "object",
+          "description": "Konfigurasi gaya layout, preset warna, aksen, radius, visibilitas blok, dan header/footer email."
+        },
+        "invitation": {
+          "type": "object",
+          "description": "Teks kustom untuk email undangan kode akses."
+        },
+        "raport": {
+          "type": "object",
+          "description": "Teks kustom untuk email pemberitahuan raport diterbitkan."
+        },
+        "reminder": {
+          "type": "object",
+          "description": "Teks kustom untuk email pengingat penilaian."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["theme", "invitation", "raport", "reminder", "updatedAt"]
     }
   },
   "firestore": {
@@ -541,6 +569,10 @@
     "/site_copy/{docId}": {
       "schema": { "$ref": "#/entities/SiteCopy" },
       "description": "Dokumen `main` berisi teks kustom portal & PDF raport (baca publik, tulis khusus Admin)."
+    },
+    "/email_settings/{docId}": {
+      "schema": { "$ref": "#/entities/EmailSettings" },
+      "description": "Dokumen `main` berisi template visual dan teks kustom email kode akses, raport, dan pengingat (khusus Admin)."
     },
     "/periods/{periodId}": {
       "schema": { "$ref": "#/entities/Period" },
@@ -569,6 +601,10 @@
     "/periods/{periodId}/email_logs/{memberId}": {
       "schema": { "$ref": "#/entities/EmailLog" },
       "description": "Catatan status pengiriman email kode unik per anggota (khusus Admin)."
+    },
+    "/periods/{periodId}/raport_email_logs/{memberId}": {
+      "schema": { "$ref": "#/entities/EmailLog" },
+      "description": "Catatan status pengiriman email pemberitahuan raport terbit per anggota (khusus Admin)."
     },
     "/periods/{periodId}/events/{eventId}": {
       "schema": { "$ref": "#/entities/AttendanceEvent" },

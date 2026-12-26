@@ -7,6 +7,10 @@ import {
 } from '../../lib/adminAuth';
 import { formatReadableError } from '../../lib/firebase';
 import {
+  fetchEmailSettings,
+  type EmailSettingsDoc,
+} from '../../lib/emailConfig';
+import {
   GmailAuthExpiredError,
   isValidRecipientEmail,
   MAX_EMAILS_PER_RUN,
@@ -62,10 +66,19 @@ export function AdminMonitoringTab({ data, onNotify }: AdminMonitoringTabProps) 
   const [bulkSending, setBulkSending] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<string | null>(null);
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+  const [emailSettings, setEmailSettings] = useState<EmailSettingsDoc | undefined>(undefined);
 
   useEffect(() => {
     setRemindedMap(readAdminReminderMap(period.id));
   }, [period.id]);
+
+  useEffect(() => {
+    fetchEmailSettings()
+      .then(setEmailSettings)
+      .catch(() => {
+        // Fallback to defaults inside gmailService
+      });
+  }, []);
 
   const submittedIds = useMemo(() => new Set(responses.map((r) => r.assignmentId)), [responses]);
 
@@ -216,6 +229,7 @@ export function AdminMonitoringTab({ data, onNotify }: AdminMonitoringTabProps) 
         remaining,
         total: row.total,
         appUrl: window.location.origin,
+        emailSettings,
       });
       markReminded(row.id);
       onNotify('success', `Pengingat email terkirim ke ${row.name}.`);
@@ -277,6 +291,7 @@ export function AdminMonitoringTab({ data, onNotify }: AdminMonitoringTabProps) 
           remaining: row.total - row.done,
           total: row.total,
           appUrl: window.location.origin,
+          emailSettings,
         });
         markReminded(row.id);
         sent += 1;

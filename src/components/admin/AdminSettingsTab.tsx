@@ -53,12 +53,18 @@ import {
   type LegacyCodeMigrationItem,
 } from '../../lib/firestoreService';
 import {
+  cloneDefaultEmailSettings,
+  fetchEmailSettings,
+  type EmailSettingsDoc,
+} from '../../lib/emailConfig';
+import {
   buildInvitationEmail,
   GmailAuthExpiredError,
   isValidRecipientEmail,
   MAX_EMAILS_PER_RUN,
   sendInvitationViaGmail,
 } from '../../lib/gmailService';
+import { AdminEmailTemplateEditor } from './AdminEmailTemplateEditor';
 import { useBranding } from '../../lib/BrandingContext';
 import {
   loadAllPublishedRaports,
@@ -98,7 +104,7 @@ interface AdminSettingsTabProps {
   data: AdminDashboardData;
   currentAdminEmail: string;
   totalPeriodsCount: number;
-  initialGroup?: 'all' | 'email' | 'period' | 'logo' | 'admin';
+  initialGroup?: 'all' | 'email' | 'email_template' | 'period' | 'logo' | 'admin';
   onRefresh: () => Promise<void>;
   onPatchData?: (updater: (prev: AdminDashboardData) => AdminDashboardData) => void;
   onSwitchPeriod: (periodId: string) => Promise<void>;
@@ -217,11 +223,24 @@ export function AdminSettingsTab({
   );
   const [savingBranding, setSavingBranding] = useState(false);
   const [syncingLogoToRaports, setSyncingLogoToRaports] = useState(false);
-  const [settingsGroup, setSettingsGroup] = useState<'all' | 'email' | 'period' | 'logo' | 'admin'>(initialGroup);
+  const [emailSettings, setEmailSettings] = useState<EmailSettingsDoc>(() =>
+    cloneDefaultEmailSettings()
+  );
+  const [settingsGroup, setSettingsGroup] = useState<
+    'all' | 'email' | 'email_template' | 'period' | 'logo' | 'admin'
+  >(initialGroup);
 
   useEffect(() => {
     setSettingsGroup(initialGroup);
   }, [initialGroup]);
+
+  useEffect(() => {
+    fetchEmailSettings()
+      .then(setEmailSettings)
+      .catch(() => {
+        // Fallback cleanly to defaults
+      });
+  }, []);
 
   useEffect(() => {
     setPeriodName(period.name);
@@ -467,6 +486,8 @@ export function AdminSettingsTab({
         member: target,
         formUrl: cleanUrl,
         periodName: period.name,
+        emailSettings,
+        deadline: period.deadline,
       });
       await saveEmailLog({
         periodId: period.id,
@@ -568,6 +589,8 @@ export function AdminSettingsTab({
           member: m,
           formUrl: cleanUrl,
           periodName: period.name,
+          emailSettings,
+          deadline: period.deadline,
         });
         await saveEmailLog({
           periodId: period.id,
@@ -1028,14 +1051,20 @@ export function AdminSettingsTab({
     }
   };
 
-  const previewHtml = useMemo(() => {
-    if (!previewMember) return '';
-    return buildInvitationEmail(previewMember, formUrl.trim() || window.location.origin, period.name).htmlBody;
-  }, [previewMember, formUrl, period.name]);
+  const previewEmail = useMemo(() => {
+    if (!previewMember) return null;
+    return buildInvitationEmail(
+      previewMember,
+      formUrl.trim() || window.location.origin,
+      period.name,
+      emailSettings,
+      period.deadline
+    );
+  }, [previewMember, formUrl, period.name, period.deadline, emailSettings]);
 
   const sampleForPreview: AdminMember = members[0] ?? {
     id: 'preview',
-    code: '00101',
+    code: '7K3M-9P2X-4W8Q',
     codeHash: '',
     name: 'Nadia Pramudita',
     role: 'Executive Director',
@@ -1065,6 +1094,7 @@ export function AdminSettingsTab({
             { key: 'period', label: 'Periode & Pertanyaan' },
             { key: 'logo', label: 'Logo IFL' },
             { key: 'email', label: 'Email & Kode' },
+            { key: 'email_template', label: 'Template Email' },
             { key: 'admin', label: 'Admin & Hapus Data' },
           ] as const
         ).map((g) => (
@@ -1224,11 +1254,19 @@ export function AdminSettingsTab({
           <div className="lg:col-span-6 flex flex-wrap items-center gap-2 lg:justify-end">
             <button
               type="button"
+              onClick={() => setSettingsGroup('email_template')}
+              className="min-h-[40px] px-3.5 rounded-xl border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-xs font-semibold text-[#0B6B63] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Atur Template &amp; Teks</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setPreviewMember(sampleForPreview)}
               className="min-h-[40px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F4F7FA] text-xs font-semibold text-[#0F2544] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Eye className="w-3.5 h-3.5" />
-              <span>Pratinjau Template</span>
+              <span>Pratinjau Email</span>
             </button>
             <button
               type="button"
@@ -2159,16 +2197,34 @@ export function AdminSettingsTab({
         </div>
       </section>
 
+      {/* Email Template Customizer Section */}
+      <section className={`${settingsGroup === 'all' || settingsGroup === 'email_template' ? '' : 'hidden'} ios-card p-5 sm:p-6 space-y-4`}>
+        <div>
+          <h3 className="text-base font-bold text-[#0F2544] flex items-center gap-2">
+            <Mail className="w-4 h-4 text-[#0D9488]" />
+            <span>Kustomisasi Template &amp; Tulisan Email</span>
+          </h3>
+          <p className="mt-1 text-xs sm:text-sm text-[#4A607A] leading-relaxed">
+            Sesuaikan gaya tampilan, warna tema, aksen tombol, dan seluruh tulisan untuk email kode akses, pemberitahuan raport terbit, serta pengingat penilaian.
+          </p>
+        </div>
+        <AdminEmailTemplateEditor
+          settings={emailSettings}
+          sampleMember={sampleForPreview}
+          periodName={period.name}
+          deadline={period.deadline}
+          portalUrl={formUrl}
+          onSaved={setEmailSettings}
+          onNotify={onNotify}
+        />
+      </section>
+
       {/* Email Template Preview Modal (sandboxed iframe) */}
       <Modal
         open={Boolean(previewMember)}
         onClose={() => setPreviewMember(null)}
         title="Pratinjau Email Undangan"
-        subtitle={
-          previewMember
-            ? `Subjek: Undangan Peer Assessment — Kode Akses Evaluasi Internal | ${previewMember.name}`
-            : undefined
-        }
+        subtitle={previewEmail ? `Subjek: ${previewEmail.subject}` : undefined}
         size="2xl"
         noBodyPadding
         bodyClassName="bg-[#EEF2F7] p-3"
@@ -2176,7 +2232,7 @@ export function AdminSettingsTab({
         <iframe
           title="Pratinjau Template Email"
           sandbox=""
-          srcDoc={previewHtml}
+          srcDoc={previewEmail?.htmlBody ?? ''}
           className="w-full h-[560px] rounded-xl bg-white border border-[#DCE3EC] block"
         />
       </Modal>
