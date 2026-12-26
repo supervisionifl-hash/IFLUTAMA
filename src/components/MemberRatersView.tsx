@@ -32,6 +32,7 @@ interface MemberRatersViewProps {
   codeHash: string;
   memberName: string;
   peerBadge?: string;
+  showRankings?: boolean;
   onNavigate: (target: MemberNavKey) => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -42,6 +43,7 @@ export function MemberRatersView({
   codeHash,
   memberName,
   peerBadge,
+  showRankings,
   onNavigate,
   onLogout,
   onNotify,
@@ -136,6 +138,7 @@ export function MemberRatersView({
       active="raters"
       memberName={memberName}
       peerBadge={peerBadge}
+      showRankings={showRankings}
       onNavigate={onNavigate}
       onLogout={onLogout}
     >

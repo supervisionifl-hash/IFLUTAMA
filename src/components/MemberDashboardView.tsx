@@ -25,6 +25,7 @@ interface MemberDashboardViewProps {
   period: Period;
   portal: MemberPortal;
   submittedIds: string[];
+  showRankings?: boolean;
   onSelectAssignment: (assignment: PortalAssignmentItem) => void;
   onNavigate?: (target: MemberNavKey) => void;
   onBackProfile?: () => void;
@@ -37,6 +38,7 @@ export function MemberDashboardView({
   period,
   portal,
   submittedIds,
+  showRankings,
   onSelectAssignment,
   onNavigate,
   onBackProfile,
@@ -95,6 +97,7 @@ export function MemberDashboardView({
       active="peer"
       memberName={portal.evaluatorName}
       peerBadge={totalCount > 0 ? `${doneCount}/${totalCount}` : undefined}
+      showRankings={showRankings}
       onNavigate={(target) => {
         if (onNavigate) onNavigate(target);
         else if (target === 'home' && onBackProfile) onBackProfile();

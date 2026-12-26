@@ -116,6 +116,8 @@ export interface AttendanceSummaryDetail {
   componentFormula: string;
 }
 
+export type MemberLevel = 'Executive Director' | 'Direktur' | 'Manajer' | 'Staff';
+
 export interface AdminMember {
   id: string;
   code: string;
@@ -127,6 +129,7 @@ export interface AdminMember {
   email: string;
   whatsapp?: string;
   kategori?: MemberCategory;
+  level?: MemberLevel | '';
   eventIds?: string[];
   joinDate?: string;
   active: boolean;
@@ -176,6 +179,13 @@ export interface LoginLog {
   id: string;
   codeHash: string;
   loggedInAt?: Timestamp;
+}
+
+export interface LoginStat {
+  codeHash: string;
+  totalCount: number;
+  lastLoginAt?: Timestamp;
+  lastLogId?: string;
 }
 
 export interface RaterListItem {
@@ -569,3 +579,170 @@ export interface ParsedEventAttendanceCsvRow {
   errors: string[];
   warnings: string[];
 }
+
+// ============================================================
+// PERINGKAT PERIODE TYPES
+// ============================================================
+
+export type DeptRankingFormula = 'all_members' | 'split_staff_dirman';
+export type RankingDisplayMode = 'full' | 'top3';
+export type RankingCategoryKey =
+  | 'anggota_terbaik'
+  | 'staff_terbaik'
+  | 'manajer_terbaik'
+  | 'direktur_terbaik'
+  | 'departemen_terbaik';
+
+export interface RankingMemberOverride {
+  excluded?: boolean;
+  includeIncomplete?: boolean;
+  note?: string;
+}
+
+export interface RankingCategoryManualOverride {
+  /** Daftar ID (memberId atau nama departemen untuk departemen_terbaik) yang dipilih/diurutkan manual. */
+  orderedIds?: string[];
+  /** Pemenang manual per departemen untuk kategori staff_terbaik (key: department, value: memberId). */
+  staffWinnersByDept?: Record<string, string>;
+  note?: string;
+}
+
+export interface RankingConfig {
+  deptFormula: DeptRankingFormula;
+  displayMode: RankingDisplayMode;
+  showScores: boolean;
+  includeIncompleteByDefault: boolean;
+  memberOverrides: Record<string, RankingMemberOverride>;
+  categoryOverrides: Partial<Record<RankingCategoryKey, RankingCategoryManualOverride>>;
+  isPublished: boolean;
+  publishedAt?: Timestamp | null;
+  publishedBy?: string;
+  publishedSignature?: string;
+  updatedAt?: Timestamp;
+}
+
+export interface ComputedRankMemberItem {
+  memberId: string;
+  codeHash: string;
+  name: string;
+  role: string;
+  department: string;
+  division: string;
+  level: MemberLevel | '';
+  score: number;
+  rank: number;
+  isTie: boolean;
+  incompleteData: boolean;
+  isManual: boolean;
+  manualNote?: string;
+  sourceBreakdown: {
+    finalScore: number | null;
+    kpiScore: number | null;
+    attendanceComponent: number | null;
+    peerScore: number | null;
+    version: number;
+  };
+}
+
+export interface ComputedRankDeptItem {
+  department: string;
+  score: number;
+  rank: number;
+  isTie: boolean;
+  memberCount: number;
+  staffCount: number;
+  dirmanCount: number;
+  staffAvg: number | null;
+  dirmanAvg: number | null;
+  formulaUsed: DeptRankingFormula;
+  isManual: boolean;
+  manualNote?: string;
+}
+
+export interface ComputedIncompleteRankingMember {
+  memberId: string;
+  name: string;
+  role: string;
+  department: string;
+  level: MemberLevel | '';
+  finalScore: number | null;
+  missingComponents: string[];
+  includedManually: boolean;
+}
+
+export interface ComputedRankings {
+  departments: string[];
+  departmentCountWarning: boolean;
+  unrecognizedLevelMembers: Array<{ memberId: string; name: string; role: string }>;
+  incompleteMembers: ComputedIncompleteRankingMember[];
+  excludedTidakDinilaiCount: number;
+  excludedByAdminIds: string[];
+  unpublishedRaportMemberIds: string[];
+  anggotaTerbaik: ComputedRankMemberItem[];
+  staffTerbaik: ComputedRankMemberItem[];
+  manajerTerbaik: ComputedRankMemberItem[];
+  direkturTerbaik: ComputedRankMemberItem[];
+  departemenTerbaik: ComputedRankDeptItem[];
+  hasAnyManualOverride: boolean;
+  signature: string;
+}
+
+export interface PublishedMemberRankEntry {
+  rank: number;
+  isTie: boolean;
+  name: string;
+  role: string;
+  department: string;
+  level: MemberLevel | '';
+  /** Disertakan HANYA bila showScores === true saat diterbitkan. */
+  score?: number;
+  isSelf?: boolean;
+  isOwnDepartment?: boolean;
+}
+
+export interface PublishedDeptRankEntry {
+  rank: number;
+  isTie: boolean;
+  department: string;
+  memberCount: number;
+  /** Disertakan HANYA bila showScores === true saat diterbitkan. */
+  score?: number;
+  isOwnDepartment?: boolean;
+}
+
+export interface PublishedOwnRankSummary {
+  anggotaRank?: number;
+  anggotaTotal?: number;
+  anggotaScore?: number;
+  roleCategory?: 'staff_terbaik' | 'manajer_terbaik' | 'direktur_terbaik';
+  roleCategoryRank?: number;
+  roleCategoryTotal?: number;
+  departmentRank?: number;
+  departmentTotal?: number;
+  isDepartmentWinner?: boolean;
+  incompleteData?: boolean;
+  excluded?: boolean;
+}
+
+export interface PublishedMemberRankingSnapshot {
+  periodId: string;
+  periodName: string;
+  codeHash: string;
+  memberName: string;
+  memberDepartment: string;
+  memberLevel: MemberLevel | '';
+  displayMode: RankingDisplayMode;
+  showScores: boolean;
+  deptFormula: DeptRankingFormula;
+  categories: {
+    anggota_terbaik: PublishedMemberRankEntry[];
+    staff_terbaik: PublishedMemberRankEntry[];
+    manajer_terbaik: PublishedMemberRankEntry[];
+    direktur_terbaik: PublishedMemberRankEntry[];
+    departemen_terbaik: PublishedDeptRankEntry[];
+  };
+  ownSummary: PublishedOwnRankSummary;
+  publishedAt?: Timestamp;
+  publishedBy: string;
+}
+

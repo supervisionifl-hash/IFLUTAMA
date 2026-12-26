@@ -21,11 +21,14 @@
    - `deadlineAt` disimpan sebagai Firestore `Timestamp` akhir hari WIB (`23:59:59+07:00`). Tenggat kosong berarti tidak dikunci otomatis.
    - Pembaruan `portal_progress/{codeHash}` oleh anggota hanya mengubah `submittedIds` dan `updatedAt`, menambahkan tepat **1** `assignmentId` baru di posisi terakhir yang terdaftar di `portal.allowedAssignmentIds`, disertai pembuatan `responses/{newId}` dalam batch yang sama.
    - Satu `assignmentId` hanya dapat dikirim sekali (`allow create` saja; `allow update: if false`).
-7. **Riwayat Login Anggota (`login_logs`)**:
-   - Disimpan di `periods/{periodId}/login_logs/{codeHash}_{YYYY-MM-DD}` (tanggal UTC dari `request.time`) tanpa pernah menyimpan kode akses.
-   - Anggota hanya diizinkan `create` bila `codeHash` terdaftar di `member_portals/{codeHash}`, `loggedInAt == request.time`, field hanya `['codeHash', 'loggedInAt']`, dan ID dokumen cocok dengan tanggal UTC server. `update`, `delete`, `get`, dan `list` ditolak untuk non-admin.
-   - Admin dapat `get`, `list`, dan `delete` (serta otomatis ikut terhapus pada hapus anggota/periode/semua data, dan dipindahkan ke `codeHash` baru saat kode diganti).
-8. **Pencegahan Enumerasi**: Koleksi `member_portals`, `portal_progress`, `published_raports`, `rater_lists`, dan `login_logs` menolak `list` dari non-admin.
+7. **Riwayat Login Anggota (`login_logs` & `login_stats`)**:
+   - Setiap login berhasil memakai kode menulis 1 dokumen baru `periods/{periodId}/login_logs/{idAcak}` (`codeHash`, `loggedInAt == request.time`) **dan** memperbarui `periods/{periodId}/login_stats/{codeHash}` (`totalCount` naik tepat `+1`, `lastLoginAt == request.time`, `lastLogId == idAcak`) dalam **satu `writeBatch`**. Refresh atau pindah menu saat sesi aktif tidak dicatat.
+   - Rules memverifikasi `exists(member_portals/{codeHash})`, serta `!exists(login_logs/{lastLogId}) && existsAfter(login_logs/{lastLogId})` dengan `codeHash` dan `loggedInAt` yang cocok agar total tidak dapat dinaikkan tanpa log baru yang sah.
+   - `login_logs` bersifat *create-only* untuk anggota; `get`, `list`, dan `delete` pada `login_logs` serta `login_stats` hanya untuk admin. Data lama berformat `{codeHash}_{YYYY-MM-DD}` tidak dihapus dan dapat disinkronkan ke `login_stats`.
+8. **Peringkat Periode (`ranking_config` & `member_rankings`)**:
+   - `periods/{periodId}/ranking_config/{configId}` (rumus departemen, override manual, catatan, status terbit) hanya dapat dibaca dan ditulis oleh admin.
+   - Hasil terbit disimpan sebagai snapshot per anggota di `periods/{periodId}/member_rankings/{codeHash}` dengan data tersembunyi (peringkat di luar Top 3 saat `top3`, atau field `score` saat `showScores: false`) **sudah dipotong saat diterbitkan**. Anggota hanya diizinkan `get` dengan `codeHash` 64-hex yang valid; `list` dan seluruh penulisan khusus admin.
+9. **Pencegahan Enumerasi**: Koleksi `member_portals`, `portal_progress`, `published_raports`, `rater_lists`, `login_logs`, `login_stats`, `ranking_config`, dan `member_rankings` menolak `list` dari non-admin.
 
 ## 2. Daftar Skenario Uji ("Dirty Dozen", A3–A6, Tenggat WIB & Riwayat Login)
 1. Membaca `admin_members` atau `assignments` tanpa login admin -> `PERMISSION_DENIED`.
@@ -42,7 +45,8 @@
 12. **(A6)** `supervision.ifl@gmail.com` dan `supervisioniflmalang@gmail.com` dengan `email_verified: true` diizinkan mengelola `admins/`, sedangkan email sama dengan `email_verified: false` atau email acak ditolak (`PERMISSION_DENIED`).
 13. Admin membuat `admin_members` dengan kode lama 5 digit (`00101`) -> `PERMISSION_DENIED`.
 14. Mengirim jawaban atau update `portal_progress` setelah `deadlineAt` lewat (walaupun `isOpen == true`) -> `PERMISSION_DENIED`.
-15. Membuat `login_logs` dengan `codeHash` tidak terdaftar, ID tanggal salah, field tambahan, atau duplikat di hari UTC yang sama -> `PERMISSION_DENIED`.
-16. Non-admin membaca (`get`/`list`) atau menghapus `login_logs` -> `PERMISSION_DENIED`.
-17. Mengirim jawaban kedua kali atau mengubah (`update`) `responses/{assignmentId}` -> `PERMISSION_DENIED`.
-18. Mengirim jawaban saat `period.isOpen == false` atau `portal.active == false` -> `PERMISSION_DENIED`.
+15. Membuat `login_logs` dengan `codeHash` tidak terdaftar atau field tambahan, atau menaikkan `login_stats.totalCount` lebih dari `+1` / tanpa membuat `login_logs/{lastLogId}` di batch yang sama -> `PERMISSION_DENIED`.
+16. Non-admin membaca (`get`/`list`) atau menghapus `login_logs` maupun `login_stats` -> `PERMISSION_DENIED`.
+17. Meng-list `member_rankings` atau membaca/menulis `ranking_config` tanpa login admin -> `PERMISSION_DENIED`.
+18. Mengirim jawaban kedua kali atau mengubah (`update`) `responses/{assignmentId}` -> `PERMISSION_DENIED`.
+19. Mengirim jawaban saat `period.isOpen == false` atau `portal.active == false` -> `PERMISSION_DENIED`.

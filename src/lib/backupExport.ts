@@ -26,6 +26,9 @@ const BACKUP_SUBCOLLECTIONS = [
   'events',
   'meetings',
   'login_logs',
+  'login_stats',
+  'ranking_config',
+  'member_rankings',
 ] as const;
 
 async function collectPeriodPayload(periodId: string): Promise<Record<string, unknown>> {

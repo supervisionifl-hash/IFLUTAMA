@@ -166,6 +166,11 @@
           "enum": ["staf", "dirman", "tidak_dinilai"],
           "description": "Kategori anggota untuk aturan Kehadiran & Keaktifan."
         },
+        "level": {
+          "type": "string",
+          "enum": ["", "Executive Director", "Direktur", "Manajer", "Staff"],
+          "description": "Level jabatan untuk perhitungan Peringkat periode."
+        },
         "eventIds": {
           "type": "array",
           "description": "Daftar ID event (Program/Projek) yang diikuti staf (maks 50; dirman wajib kosong)."
@@ -563,7 +568,7 @@
     },
     "LoginLog": {
       "title": "LoginLog",
-      "description": "Riwayat login berhasil anggota per hari (UTC). ID dokumen: {codeHash}_{YYYY-MM-DD}. Tidak menyimpan kode akses. Create-only untuk anggota, baca/hapus khusus Admin.",
+      "description": "Riwayat setiap login berhasil anggota (ID dokumen acak; data lama berformat {codeHash}_{YYYY-MM-DD} tetap dipertahankan). Tidak menyimpan kode akses. Create-only untuk anggota, baca/hapus khusus Admin.",
       "type": "object",
       "properties": {
         "codeHash": {
@@ -578,6 +583,63 @@
         }
       },
       "required": ["codeHash", "loggedInAt"]
+    },
+    "LoginStat": {
+      "title": "LoginStat",
+      "description": "Rekap total login per anggota (bertambah tepat 1 atomik bersama login_logs baru). Baca/hapus khusus Admin.",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "totalCount": {
+          "type": "integer"
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLogId": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["codeHash", "totalCount", "lastLoginAt", "lastLogId"]
+    },
+    "RankingConfig": {
+      "title": "RankingConfig",
+      "description": "Pengaturan peringkat periode, rumus departemen, override manual, dan status terbit. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "deptFormula": {
+          "type": "string",
+          "enum": ["all_members", "split_staff_dirman"]
+        },
+        "displayMode": {
+          "type": "string",
+          "enum": ["full", "top3"]
+        },
+        "showScores": {
+          "type": "boolean"
+        },
+        "isPublished": {
+          "type": "boolean"
+        }
+      }
+    },
+    "MemberRankingSnapshot": {
+      "title": "MemberRankingSnapshot",
+      "description": "Snapshot peringkat terbit khusus per anggota berdasarkan codeHash. Nilai/peringkat tersembunyi sudah dipotong sebelum ditulis.",
+      "type": "object",
+      "properties": {
+        "periodId": { "type": "string" },
+        "codeHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "displayMode": { "type": "string", "enum": ["full", "top3"] },
+        "showScores": { "type": "boolean" }
+      }
     }
   },
   "firestore": {
@@ -639,7 +701,19 @@
     },
     "/periods/{periodId}/login_logs/{logId}": {
       "schema": { "$ref": "#/entities/LoginLog" },
-      "description": "Riwayat login berhasil anggota (maks 1 dokumen per anggota per hari UTC, tanpa kode akses)."
+      "description": "Riwayat setiap login berhasil anggota (create-only, tanpa kode akses, baca/hapus khusus Admin)."
+    },
+    "/periods/{periodId}/login_stats/{codeHash}": {
+      "schema": { "$ref": "#/entities/LoginStat" },
+      "description": "Rekap total login dan waktu login terakhir per anggota (atomik +1 bersama login_logs, baca/hapus khusus Admin)."
+    },
+    "/periods/{periodId}/ranking_config/{configId}": {
+      "schema": { "$ref": "#/entities/RankingConfig" },
+      "description": "Pengaturan perhitungan dan override manual peringkat periode (khusus Admin)."
+    },
+    "/periods/{periodId}/member_rankings/{codeHash}": {
+      "schema": { "$ref": "#/entities/MemberRankingSnapshot" },
+      "description": "Snapshot peringkat terbit per anggota (get dengan codeHash valid; list dan write khusus Admin)."
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   getCountFromServer,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -45,7 +46,9 @@ import type {
   EmailLog,
   EmailLogStatus,
   LoginLog,
+  LoginStat,
   MemberCategory,
+  MemberLevel,
   MemberPortal,
   MemberSession,
   ParsedAssignmentRow,
@@ -53,13 +56,14 @@ import type {
   Period,
   PortalAssignmentItem,
   PortalProgress,
+  PublishedMemberRankingSnapshot,
   QuestionItem,
   RaterListDoc,
   RaterListItem,
   RelationshipRole,
 } from './types';
+import { resolveMemberLevel } from './rankingUtils';
 import {
-  buildLoginLogDocId,
   clearLoginAttempts,
   deadlineDateToWibDate,
   formatCodeDisplay,
@@ -207,8 +211,8 @@ async function buildMovePublishedRaportOps(
 }
 
 /**
- * Memindahkan seluruh dokumen login_logs dari oldHash ke newHash saat kode anggota diganti,
- * mempertahankan timestamp asli loggedInAt dan menghapus dokumen lama agar riwayat tetap terhubung.
+ * Memindahkan seluruh dokumen login_logs, login_stats, dan member_rankings
+ * dari oldHash ke newHash saat kode anggota diganti, mempertahankan timestamp asli.
  */
 async function moveLoginLogsForHashPairs(
   periodId: string,
@@ -221,6 +225,8 @@ async function moveLoginLogsForHashPairs(
   for (const { oldHash, newHash } of pairs) {
     if (!oldHash || !newHash || oldHash === newHash || seen.has(oldHash)) continue;
     seen.add(oldHash);
+
+    const movedLogIdMap = new Map<string, string>();
     try {
       const snap = await getDocs(
         query(
@@ -233,8 +239,12 @@ async function moveLoginLogsForHashPairs(
         const data = d.data() as { codeHash?: string; loggedInAt?: unknown };
         const suffixIdx = d.id.lastIndexOf('_');
         const dateSuffix = suffixIdx > 0 ? d.id.slice(suffixIdx + 1) : '';
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateSuffix)) continue;
-        const newRef = doc(db, 'periods', periodId, 'login_logs', `${newHash}_${dateSuffix}`);
+        const isLegacyDaily =
+          d.id.startsWith(`${oldHash}_`) && /^\d{4}-\d{2}-\d{2}$/.test(dateSuffix);
+        const newRef = isLegacyDaily
+          ? doc(db, 'periods', periodId, 'login_logs', `${newHash}_${dateSuffix}`)
+          : doc(collection(db, 'periods', periodId, 'login_logs'));
+        movedLogIdMap.set(d.id, newRef.id);
         const oldRef = d.ref;
         ops.push((batch) => {
           batch.set(newRef, {
@@ -248,6 +258,52 @@ async function moveLoginLogsForHashPairs(
     } catch {
       // Tetap lanjut agar pergantian kode tidak gagal total bila query log terhalang
     }
+
+    // Pindahkan login_stats/{oldHash} -> login_stats/{newHash}
+    try {
+      const oldStatRef = doc(db, 'periods', periodId, 'login_stats', oldHash);
+      const oldStatSnap = await getDoc(oldStatRef);
+      if (oldStatSnap.exists()) {
+        const oldStat = oldStatSnap.data() as Partial<LoginStat>;
+        const newStatRef = doc(db, 'periods', periodId, 'login_stats', newHash);
+        const newStatSnap = await getDoc(newStatRef);
+        const existingNew = newStatSnap.exists() ? (newStatSnap.data() as Partial<LoginStat>) : null;
+        const mergedTotal = Math.max(0, Number(oldStat.totalCount ?? 0)) + Math.max(0, Number(existingNew?.totalCount ?? 0));
+        const mappedLastLogId = oldStat.lastLogId
+          ? movedLogIdMap.get(oldStat.lastLogId) ?? oldStat.lastLogId
+          : existingNew?.lastLogId ?? '';
+        ops.push((batch) => {
+          batch.set(newStatRef, {
+            codeHash: newHash,
+            totalCount: mergedTotal,
+            lastLoginAt: oldStat.lastLoginAt ?? existingNew?.lastLoginAt ?? serverTimestamp(),
+            lastLogId: mappedLastLogId,
+          });
+          batch.delete(oldStatRef);
+        });
+      }
+    } catch {
+      // Tetap lanjut
+    }
+
+    // Pindahkan member_rankings/{oldHash} -> member_rankings/{newHash} bila peringkat sudah terbit
+    try {
+      const oldRankRef = doc(db, 'periods', periodId, 'member_rankings', oldHash);
+      const oldRankSnap = await getDoc(oldRankRef);
+      if (oldRankSnap.exists()) {
+        const rankData = oldRankSnap.data() as Record<string, unknown>;
+        const newRankRef = doc(db, 'periods', periodId, 'member_rankings', newHash);
+        ops.push((batch) => {
+          batch.set(newRankRef, {
+            ...rankData,
+            codeHash: newHash,
+          });
+          batch.delete(oldRankRef);
+        });
+      }
+    } catch {
+      // Tetap lanjut
+    }
   }
 
   if (ops.length > 0) {
@@ -257,18 +313,33 @@ async function moveLoginLogsForHashPairs(
 }
 
 /**
- * Mencatat login anggota yang BERHASIL ke periods/{periodId}/login_logs/{codeHash}_{YYYY-MM-DD}.
- * Maksimal 1 dokumen per anggota per hari (UTC). Gagal mencatat tidak pernah memblokir login.
+ * Mencatat SETIAP login anggota yang BERHASIL dalam satu writeBatch atomik:
+ * - periods/{periodId}/login_logs/{idAcak}: codeHash, loggedInAt (waktu server)
+ * - periods/{periodId}/login_stats/{codeHash}: totalCount (+1), lastLoginAt, lastLogId
+ * Tidak menyimpan kode akses. Gagal mencatat tidak pernah memblokir login.
  */
 export async function recordMemberLoginLog(periodId: string, codeHash: string): Promise<void> {
   try {
-    const logId = buildLoginLogDocId(codeHash);
-    await setDoc(doc(db, 'periods', periodId, 'login_logs', logId), {
+    const logRef = doc(collection(db, 'periods', periodId, 'login_logs'));
+    const statRef = doc(db, 'periods', periodId, 'login_stats', codeHash);
+    const batch = writeBatch(db);
+    batch.set(logRef, {
       codeHash,
       loggedInAt: serverTimestamp(),
     });
+    batch.set(
+      statRef,
+      {
+        codeHash,
+        totalCount: increment(1),
+        lastLoginAt: serverTimestamp(),
+        lastLogId: logRef.id,
+      },
+      { merge: true }
+    );
+    await batch.commit();
   } catch {
-    // Sengaja diabaikan: dokumen hari ini mungkin sudah ada (create-only rule) atau jaringan sementara terputus.
+    // Sengaja diabaikan: kegagalan mencatat riwayat tidak boleh menghambat login anggota.
   }
 }
 
@@ -341,18 +412,25 @@ export interface MemberPortalBundle {
   period: Period;
   portal: MemberPortal;
   submittedIds: string[];
+  rankingSnapshot: PublishedMemberRankingSnapshot | null;
   session: MemberSession;
 }
 
 export async function fetchMemberBundle(
   periodId: string,
   codeHash: string
-): Promise<{ period: Period; portal: MemberPortal; submittedIds: string[] } | null> {
+): Promise<{
+  period: Period;
+  portal: MemberPortal;
+  submittedIds: string[];
+  rankingSnapshot: PublishedMemberRankingSnapshot | null;
+} | null> {
   try {
-    const [periodSnap, portalSnap, progressSnap] = await Promise.all([
+    const [periodSnap, portalSnap, progressSnap, rankingSnap] = await Promise.all([
       getDoc(doc(db, 'periods', periodId)),
       getDoc(doc(db, 'periods', periodId, 'member_portals', codeHash)),
       getDoc(doc(db, 'periods', periodId, 'portal_progress', codeHash)),
+      getDoc(doc(db, 'periods', periodId, 'member_rankings', codeHash)).catch(() => null),
     ]);
 
     if (!periodSnap.exists() || !portalSnap.exists()) return null;
@@ -360,11 +438,16 @@ export async function fetchMemberBundle(
     const period = periodSnap.data() as Period;
     const portal = portalSnap.data() as MemberPortal;
     const progress = progressSnap.exists() ? (progressSnap.data() as PortalProgress) : { submittedIds: [] };
+    const rankingSnapshot =
+      rankingSnap && rankingSnap.exists()
+        ? (rankingSnap.data() as PublishedMemberRankingSnapshot)
+        : null;
 
     return {
       period,
       portal,
       submittedIds: Array.isArray(progress.submittedIds) ? progress.submittedIds : [],
+      rankingSnapshot,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `periods/${periodId}/member_portals/${codeHash}`);
@@ -1087,6 +1170,7 @@ export async function importMembersFromPreview(params: {
       email: row.email,
       whatsapp: isValidWhatsapp(normalizedWa) ? normalizedWa : '',
       kategori: nextKategori,
+      level: existing?.level !== undefined ? existing.level : resolveMemberLevel({ role: row.jabatan }),
       eventIds: nextEventIds,
       joinDate: row.joinDate !== undefined ? row.joinDate : existing?.joinDate ?? '',
       active: true,
@@ -1182,6 +1266,7 @@ export async function importMembersFromPreview(params: {
         email: memberObj.email,
         whatsapp: memberObj.whatsapp ?? '',
         kategori: newCat,
+        ...(memberObj.level ? { level: memberObj.level } : { level: '' }),
         eventIds: newCat === 'staf' ? getMemberEventIds(memberObj) : [],
         joinDate: memberObj.joinDate ?? '',
         active: true,
@@ -1493,6 +1578,7 @@ export async function saveMember(params: {
     email: string;
     whatsapp?: string;
     kategori?: MemberCategory;
+    level?: MemberLevel | '';
     eventIds?: string[];
     joinDate?: string;
     active: boolean;
@@ -1547,6 +1633,13 @@ export async function saveMember(params: {
     throw new Error('Format tanggal bergabung harus YYYY-MM-DD (mis. 2026-08-15).');
   }
 
+  const cleanLevel: MemberLevel | '' =
+    member.level !== undefined
+      ? member.level
+      : existing?.level !== undefined
+        ? existing.level
+        : resolveMemberLevel({ role: cleanRole });
+
   const updatedMember: AdminMember = {
     id,
     code: cleanCode,
@@ -1558,6 +1651,7 @@ export async function saveMember(params: {
     email: cleanEmail,
     whatsapp: cleanWa,
     kategori: cleanKategori,
+    level: cleanLevel,
     eventIds: cleanEventIds,
     joinDate: cleanJoinDate,
     active: member.active,
@@ -1579,6 +1673,7 @@ export async function saveMember(params: {
     existing.email === updatedMember.email &&
     (existing.whatsapp ?? '') === (updatedMember.whatsapp ?? '') &&
     existingCat === cleanKategori &&
+    (existing.level ?? '') === cleanLevel &&
     existingEvsKey === nextEvsKey &&
     (existing.joinDate ?? '') === cleanJoinDate &&
     existing.active === updatedMember.active
@@ -1616,6 +1711,7 @@ export async function saveMember(params: {
       email: cleanEmail,
       whatsapp: cleanWa,
       kategori: cleanKategori,
+      level: cleanLevel,
       eventIds: cleanEventIds,
       joinDate: cleanJoinDate,
       active: member.active,
@@ -1688,6 +1784,7 @@ export async function regenerateSingleMemberCode(params: {
       email: targetMember.email,
       whatsapp: targetMember.whatsapp ?? '',
       kategori: getMemberCategory(targetMember),
+      level: targetMember.level,
       eventIds: getMemberEventIds(targetMember),
       joinDate: targetMember.joinDate ?? '',
       active: targetMember.active,
@@ -1964,7 +2061,7 @@ export async function cleanupLegacyFiveDigitData(params: {
 
   // Hapus dokumen hash yatim (mis. bekas kode 5 digit yang sudah tidak dipakai anggota mana pun)
   const validHashes = new Set(nextMembers.map((m) => m.codeHash));
-  const hashCols = ['member_portals', 'portal_progress', 'rater_lists'] as const;
+  const hashCols = ['member_portals', 'portal_progress', 'rater_lists', 'login_stats', 'member_rankings'] as const;
   const deleteOps: Array<(batch: WriteBatch) => void> = [];
   for (const colName of hashCols) {
     try {
@@ -2061,6 +2158,123 @@ export async function loadLatestLoginLog(periodId: string): Promise<LoginLog | n
     };
   } catch {
     return null;
+  }
+}
+
+export async function loadLoginStats(periodId: string): Promise<Record<string, LoginStat>> {
+  try {
+    const snap = await getDocs(query(collection(db, 'periods', periodId, 'login_stats'), limit(2000)));
+    const map: Record<string, LoginStat> = {};
+    for (const d of snap.docs) {
+      const data = d.data() as Partial<LoginStat>;
+      map[d.id] = {
+        codeHash: data.codeHash ?? d.id,
+        totalCount: Math.max(0, Number(data.totalCount ?? 0)),
+        lastLoginAt: data.lastLoginAt,
+        lastLogId: data.lastLogId ?? '',
+      };
+    }
+    return map;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `periods/${periodId}/login_stats`);
+  }
+}
+
+export async function loadLoginLogsForMember(
+  periodId: string,
+  codeHash: string,
+  maxRows = 200
+): Promise<LoginLog[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'periods', periodId, 'login_logs'),
+        where('codeHash', '==', codeHash),
+        limit(maxRows)
+      )
+    );
+    const logs: LoginLog[] = snap.docs.map((d) => {
+      const data = d.data() as { codeHash?: string; loggedInAt?: LoginLog['loggedInAt'] };
+      return {
+        id: d.id,
+        codeHash: data.codeHash ?? '',
+        loggedInAt: data.loggedInAt,
+      };
+    });
+    logs.sort((a, b) => {
+      const ta = a.loggedInAt?.toMillis?.() ?? 0;
+      const tb = b.loggedInAt?.toMillis?.() ?? 0;
+      return tb - ta;
+    });
+    return logs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `periods/${periodId}/login_logs`);
+  }
+}
+
+/**
+ * Menghitung ulang / menyinkronkan login_stats dari seluruh dokumen login_logs yang sudah ada
+ * TANPA menghapus dokumen log lama. Berguna untuk memasukkan riwayat lama ke dalam total.
+ */
+export async function reconcileLoginStatsFromLogs(
+  periodId: string,
+  existingStats?: Record<string, LoginStat>
+): Promise<{ syncedCount: number; stats: Record<string, LoginStat> }> {
+  try {
+    const snap = await getDocs(query(collection(db, 'periods', periodId, 'login_logs'), limit(5000)));
+    const currentStats = existingStats ? { ...existingStats } : await loadLoginStats(periodId);
+    const agg = new Map<
+      string,
+      { count: number; latestLog: LoginLog | null; latestMs: number }
+    >();
+
+    for (const d of snap.docs) {
+      const data = d.data() as { codeHash?: string; loggedInAt?: LoginLog['loggedInAt'] };
+      const hash = data.codeHash;
+      if (!hash) continue;
+      const ms = data.loggedInAt?.toMillis?.() ?? 0;
+      const cur = agg.get(hash) ?? { count: 0, latestLog: null, latestMs: -1 };
+      cur.count += 1;
+      if (ms >= cur.latestMs) {
+        cur.latestMs = ms;
+        cur.latestLog = { id: d.id, codeHash: hash, loggedInAt: data.loggedInAt };
+      }
+      agg.set(hash, cur);
+    }
+
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    let syncedCount = 0;
+
+    for (const [hash, info] of agg.entries()) {
+      const existing = currentStats[hash];
+      const existingTotal = existing?.totalCount ?? 0;
+      if (!existing || info.count > existingTotal) {
+        const nextStat: LoginStat = {
+          codeHash: hash,
+          totalCount: Math.max(info.count, existingTotal),
+          lastLoginAt: info.latestLog?.loggedInAt ?? existing?.lastLoginAt,
+          lastLogId: info.latestLog?.id ?? existing?.lastLogId ?? '',
+        };
+        currentStats[hash] = nextStat;
+        const ref = doc(db, 'periods', periodId, 'login_stats', hash);
+        ops.push((batch) => {
+          batch.set(ref, {
+            codeHash: hash,
+            totalCount: nextStat.totalCount,
+            lastLoginAt: nextStat.lastLoginAt ?? serverTimestamp(),
+            lastLogId: nextStat.lastLogId ?? '',
+          });
+        });
+        syncedCount++;
+      }
+    }
+
+    if (ops.length > 0) {
+      await commitBatched(ops);
+    }
+    return { syncedCount, stats: currentStats };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/login_stats`);
   }
 }
 
@@ -2221,6 +2435,8 @@ export async function deleteSingleMember(params: {
     batch.delete(doc(db, 'periods', periodId, 'raport_inputs', targetMember.id));
     batch.delete(doc(db, 'periods', periodId, 'published_raports', targetMember.codeHash));
     batch.delete(doc(db, 'periods', periodId, 'rater_lists', targetMember.codeHash));
+    batch.delete(doc(db, 'periods', periodId, 'login_stats', targetMember.codeHash));
+    batch.delete(doc(db, 'periods', periodId, 'member_rankings', targetMember.codeHash));
   });
   for (const asg of affectedAssignments) {
     ops.push((batch) => {
@@ -2304,6 +2520,9 @@ export async function resetAllPeriodData(periodId: string): Promise<void> {
     'events',
     'meetings',
     'login_logs',
+    'login_stats',
+    'ranking_config',
+    'member_rankings',
   ] as const;
 
   const ops: Array<(batch: WriteBatch) => void> = [];
@@ -2362,6 +2581,9 @@ export async function resetEverythingToZero(): Promise<void> {
     'events',
     'meetings',
     'login_logs',
+    'login_stats',
+    'ranking_config',
+    'member_rankings',
   ] as const;
 
   let periodsDocs: Awaited<ReturnType<typeof getDocs>>['docs'];

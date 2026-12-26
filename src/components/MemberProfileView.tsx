@@ -26,6 +26,7 @@ interface MemberProfileViewProps {
   codeHash: string;
   portal: MemberPortal;
   submittedCount: number;
+  showRankings?: boolean;
   onNavigate: (target: MemberNavKey) => void;
   onLogout: () => void;
 }
@@ -36,6 +37,7 @@ export function MemberProfileView({
   codeHash,
   portal,
   submittedCount,
+  showRankings,
   onNavigate,
   onLogout,
 }: MemberProfileViewProps) {
@@ -114,6 +116,7 @@ export function MemberProfileView({
           : undefined
       }
       raportReady={Boolean(raportPublished)}
+      showRankings={showRankings}
       labels={{
         home: t('nav_home'),
         peer: t('nav_peer'),

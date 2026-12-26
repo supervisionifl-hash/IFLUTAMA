@@ -6,6 +6,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
+  Trophy,
   UserCircle2,
   Users,
 } from 'lucide-react';
@@ -15,7 +16,7 @@ import { useAutoHideSidebar } from '../lib/useAutoHideSidebar';
 import { BrandLogo } from './BrandLogo';
 import { FloatingBottomTabBar, SegmentedGlassTabs, type SlidingTabItem } from './SlidingTabBar';
 
-export type MemberNavKey = 'home' | 'peer' | 'raters' | 'profile';
+export type MemberNavKey = 'home' | 'peer' | 'raters' | 'profile' | 'rankings';
 
 interface MemberPortalHeaderProps {
   active: MemberNavKey;
@@ -25,6 +26,7 @@ interface MemberPortalHeaderProps {
   peerBadge?: string;
   ratersBadge?: string;
   raportReady?: boolean;
+  showRankings?: boolean;
   labels?: Partial<Record<MemberNavKey, string>>;
   onNavigate: (target: MemberNavKey) => void;
   onLogout: () => void;
@@ -39,6 +41,7 @@ export function MemberPortalHeader({
   peerBadge,
   ratersBadge,
   raportReady,
+  showRankings,
   labels,
   onNavigate,
   onLogout,
@@ -51,6 +54,9 @@ export function MemberPortalHeader({
     { key: 'home', label: labels?.home || t('nav_home') || 'Beranda', icon: Home },
     { key: 'peer', label: labels?.peer || t('nav_peer') || 'Nilai Teman', icon: ClipboardCheck, badge: peerBadge },
     { key: 'raters', label: labels?.raters || t('nav_raters') || 'Penilaiku', icon: Users, badge: ratersBadge },
+    ...(showRankings
+      ? [{ key: 'rankings' as const, label: labels?.rankings || 'Peringkat', icon: Trophy }]
+      : []),
     { key: 'profile', label: labels?.profile || t('nav_profile') || 'Profil Saya', icon: UserCircle2, dot: Boolean(raportReady) },
   ];
 

@@ -20,11 +20,19 @@ import {
   unescapeCsvFormulaPrefix,
   utcDateKey,
 } from '../src/lib/utils';
+import {
+  buildPublishedMemberRankingSnapshot,
+  computeRankings,
+  DEFAULT_RANKING_CONFIG,
+  detectMemberLevel,
+} from '../src/lib/rankingUtils';
 import type {
   AdminMember,
   AttendanceEvent,
   AttendanceMeeting,
   Period,
+  PublishedRaport,
+  RankingConfig,
   RaportConfig,
   RaportInput,
 } from '../src/lib/types';
@@ -536,6 +544,261 @@ function testLoginLogDocId() {
   console.log('✓ Format ID login_logs harian UTC (<64-hex>_YYYY-MM-DD)');
 }
 
+function makePublishedRaport(
+  member: AdminMember,
+  finalScore: number | null,
+  incompleteData = false
+): PublishedRaport {
+  return {
+    memberId: member.id,
+    codeHash: member.codeHash,
+    periodId: 'p1',
+    periodName: 'Q1 2026',
+    name: member.name,
+    role: member.role,
+    department: member.department,
+    division: member.division,
+    hasEmail: true,
+    status: 'published',
+    version: 1,
+    kpiScore: finalScore,
+    attendanceRaw: finalScore,
+    activenessRaw: finalScore,
+    attendanceComponent: finalScore,
+    peerRawMean: finalScore !== null ? finalScore / 20 : null,
+    peerScore: finalScore,
+    peerRaterCount: 3,
+    peerExpectedCount: 3,
+    peerItemAverages: [],
+    configuredWeights: { kpi: 33.33, attendance: 33.33, peer: 33.34 },
+    normalizedWeights: { kpi: 33.33, attendance: 33.33, peer: 33.34 },
+    useEqualWeights: true,
+    incompleteData,
+    missingComponents: incompleteData ? ['Peer Assessment'] : [],
+    formulaText: '',
+    finalScore,
+    grade: 'A',
+    gradeThresholds: [],
+    belowThresholdLabel: 'D',
+    superiorNote: '',
+    peerMessages: [],
+    driveLinks: { kpiUrl: '', attendanceUrl: '' },
+    logoDataUrl: '',
+    organizationName: 'IFL',
+    publishedBy: 'supervision.ifl@gmail.com',
+  };
+}
+
+function testLevelDetectionStrict() {
+  assert.equal(detectMemberLevel('Executive Director'), 'Executive Director');
+  assert.equal(detectMemberLevel('Direktur Eksekutif'), 'Executive Director');
+  assert.equal(detectMemberLevel('Direktur Program'), 'Direktur');
+  assert.equal(detectMemberLevel('Director of HR'), 'Direktur');
+  assert.equal(detectMemberLevel('Manajer Supervision & Recruitment'), 'Manajer');
+  assert.equal(detectMemberLevel('Head of Media'), 'Manajer');
+  assert.equal(detectMemberLevel('Staff Finance'), 'Staff');
+  assert.equal(detectMemberLevel('Staf Operasional'), 'Staff');
+  // Tidak dikenali -> jangan tebak!
+  assert.equal(detectMemberLevel('Koordinator Khusus'), '');
+  assert.equal(detectMemberLevel('Volunteer'), '');
+  assert.equal(detectMemberLevel(''), '');
+  console.log('✓ Peringkat: deteksi level otomatis tanpa menebak jabatan tak dikenal');
+}
+
+function testRankingsCoreCategoriesAndRules() {
+  const ed = makeMember({
+    id: 'ed1',
+    codeHash: 'h-ed1',
+    name: 'Ayu ED',
+    role: 'Executive Director',
+    department: 'Executive',
+  });
+  const d1 = makeMember({
+    id: 'd1',
+    codeHash: 'h-d1',
+    name: 'Dina Dir',
+    role: 'Direktur Program',
+    department: 'HRD',
+  });
+  const m1 = makeMember({
+    id: 'man1',
+    codeHash: 'h-man1',
+    name: 'Raka Mgr',
+    role: 'Manajer S&R',
+    department: 'HRD',
+  });
+  const s1 = makeMember({
+    id: 'st1',
+    codeHash: 'h-st1',
+    name: 'Budi Staff HRD',
+    role: 'Staff HRD',
+    department: 'HRD',
+  });
+  const s2 = makeMember({
+    id: 'st2',
+    codeHash: 'h-st2',
+    name: 'Citra Staff HRD',
+    role: 'Staff HRD',
+    department: 'HRD',
+  });
+  const s3 = makeMember({
+    id: 'st3',
+    codeHash: 'h-st3',
+    name: 'Eka Staff Media',
+    role: 'Staff Media',
+    department: 'Media',
+  });
+  const sInc = makeMember({
+    id: 'st-inc',
+    codeHash: 'h-st-inc',
+    name: 'Fajar Incomplete',
+    role: 'Staff Media',
+    department: 'Media',
+  });
+  const td = makeMember({
+    id: 'td1',
+    codeHash: 'h-td1',
+    name: 'Gina NonDinilai',
+    role: 'Staff Media',
+    department: 'Media',
+    kategori: 'tidak_dinilai',
+  });
+
+  const members = [ed, d1, m1, s1, s2, s3, sInc, td];
+  const publishedMap: Record<string, PublishedRaport> = {
+    [ed.codeHash]: makePublishedRaport(ed, 95),
+    [d1.codeHash]: makePublishedRaport(d1, 90),
+    [m1.codeHash]: makePublishedRaport(m1, 90), // SERI dengan d1!
+    [s1.codeHash]: makePublishedRaport(s1, 80),
+    [s2.codeHash]: makePublishedRaport(s2, 70),
+    [s3.codeHash]: makePublishedRaport(s3, 88),
+    [sInc.codeHash]: makePublishedRaport(sInc, 99, true), // incomplete!
+    [td.codeHash]: makePublishedRaport(td, 100), // tidak_dinilai!
+  };
+
+  // 1) Rumus all_members
+  const cAll = computeRankings({
+    members,
+    publishedByCodeHash: publishedMap,
+    config: { ...DEFAULT_RANKING_CONFIG, deptFormula: 'all_members' },
+  });
+
+  // Departemen terbaca hanya HRD & Media (2 != 6 -> warning true; Executive tidak masuk!)
+  assert.deepEqual(cAll.departments, ['HRD', 'Media']);
+  assert.equal(cAll.departmentCountWarning, true);
+  assert.equal(cAll.excludedTidakDinilaiCount, 1);
+
+  // Incomplete dipisah dan tidak ikut peringkat default
+  assert.equal(cAll.incompleteMembers.length, 1);
+  assert.equal(cAll.incompleteMembers[0].memberId, 'st-inc');
+  assert.ok(!cAll.anggotaTerbaik.some((x) => x.memberId === 'st-inc'));
+  assert.ok(!cAll.anggotaTerbaik.some((x) => x.memberId === 'td1'));
+
+  // Executive Director masuk Anggota Terbaik #1, TAPI tidak masuk Direktur / Staff / Departemen
+  assert.equal(cAll.anggotaTerbaik[0].memberId, 'ed1');
+  assert.equal(cAll.anggotaTerbaik[0].rank, 1);
+  assert.ok(!cAll.direkturTerbaik.some((x) => x.memberId === 'ed1'));
+  assert.deepEqual(
+    cAll.direkturTerbaik.map((x) => x.memberId),
+    ['d1']
+  );
+
+  // Nilai seri = peringkat sama (1, 2, 2, 4)
+  assert.deepEqual(
+    cAll.anggotaTerbaik.map((x) => ({ id: x.memberId, rank: x.rank, tie: x.isTie })),
+    [
+      { id: 'ed1', rank: 1, tie: false },
+      { id: 'd1', rank: 2, tie: true },
+      { id: 'man1', rank: 2, tie: true },
+      { id: 'st3', rank: 4, tie: false },
+      { id: 'st1', rank: 5, tie: false },
+      { id: 'st2', rank: 6, tie: false },
+    ]
+  );
+
+  // Staff Terbaik: 1 tertinggi per departemen (HRD -> st1 (80), Media -> st3 (88))
+  assert.deepEqual(
+    cAll.staffTerbaik.map((x) => ({ dept: x.department, id: x.memberId, rank: x.rank })),
+    [
+      { dept: 'Media', id: 'st3', rank: 1 },
+      { dept: 'HRD', id: 'st1', rank: 2 },
+    ]
+  );
+
+  // HRD all_members = (90 + 90 + 80 + 70) / 4 = 82.5; Media = 88
+  const hrdAll = cAll.departemenTerbaik.find((d) => d.department === 'HRD');
+  assert.ok(hrdAll);
+  assert.equal(hrdAll.score, 82.5);
+
+  // 2) Rumus split_staff_dirman: HRD = avg(avg(90,90)=90, avg(80,70)=75) = 82.5 -> mari bedakan skor
+  const publishedSplit: Record<string, PublishedRaport> = {
+    ...publishedMap,
+    [s2.codeHash]: makePublishedRaport(s2, 60),
+  };
+  // HRD all_members = (90 + 90 + 80 + 60) / 4 = 80
+  // HRD split = avg(avg(90,90)=90, avg(80,60)=70) = 80 — pakai 1 staff + 2 dirman biar beda!
+  const cSplitAll = computeRankings({
+    members: [d1, m1, s1],
+    publishedByCodeHash: publishedSplit,
+    config: { ...DEFAULT_RANKING_CONFIG, deptFormula: 'all_members' },
+  });
+  const cSplitFormula = computeRankings({
+    members: [d1, m1, s1],
+    publishedByCodeHash: publishedSplit,
+    config: { ...DEFAULT_RANKING_CONFIG, deptFormula: 'split_staff_dirman' },
+  });
+  // (90 + 90 + 80) / 3 = 86.67
+  assert.equal(cSplitAll.departemenTerbaik[0].score, 86.67);
+  // avg(avg(90,90)=90, avg(80)=80) = 85
+  assert.equal(cSplitFormula.departemenTerbaik[0].score, 85);
+
+  // 3) Manual override + pemotongan data top3 & showScores: false
+  const manualCfg: RankingConfig = {
+    ...DEFAULT_RANKING_CONFIG,
+    displayMode: 'top3',
+    showScores: false,
+    categoryOverrides: {
+      staff_terbaik: {
+        staffWinnersByDept: { HRD: 'st2' },
+        note: 'Pilihan juri',
+      },
+      anggota_terbaik: {
+        orderedIds: ['st1', 'ed1', 'd1', 'man1', 'st3', 'st2'],
+        note: 'Urutan manual',
+      },
+    },
+  };
+  const cManual = computeRankings({
+    members,
+    publishedByCodeHash: publishedMap,
+    config: manualCfg,
+  });
+  assert.equal(cManual.hasAnyManualOverride, true);
+  assert.equal(cManual.anggotaTerbaik[0].memberId, 'st1');
+  assert.equal(cManual.anggotaTerbaik[0].isManual, true);
+  assert.ok(cManual.staffTerbaik.some((x) => x.department === 'HRD' && x.memberId === 'st2' && x.isManual));
+
+  // Snapshot anggota yang dikirim ke perangkat:
+  // - top3 memotong baris rank > 3
+  // - showScores: false MENGHAPUS key `score` sepenuhnya
+  const snap = buildPublishedMemberRankingSnapshot({
+    periodId: 'p1',
+    periodName: 'Q1 2026',
+    member: s2, // rank #6 di urutan manual
+    computed: cManual,
+    config: manualCfg,
+    publishedBy: 'supervision.ifl@gmail.com',
+  });
+  assert.equal(snap.categories.anggota_terbaik.length, 3);
+  for (const row of snap.categories.anggota_terbaik) {
+    assert.equal('score' in row, false, 'score must NOT be sent when showScores is false');
+  }
+  assert.equal(snap.ownSummary.anggotaRank, 6);
+  assert.equal('anggotaScore' in snap.ownSummary, false);
+
+  console.log('✓ Peringkat: 5 kategori, nilai seri, ED, incomplete, 2 rumus dept, override manual, & pemotongan top3/showScores');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -545,4 +808,6 @@ testCopyCodeUrlAndValidation();
 testDeadlineWibLock();
 testCsvFormulaNeutralization();
 testLoginLogDocId();
+testLevelDetectionStrict();
+testRankingsCoreCategoriesAndRules();
 console.log('\nSemua tes unit lulus!');

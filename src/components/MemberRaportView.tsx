@@ -43,6 +43,7 @@ interface MemberRaportViewProps {
   portal: MemberPortal;
   submittedCount: number;
   peerBadge?: string;
+  showRankings?: boolean;
   onNavigate: (target: MemberNavKey) => void;
   onBack: () => void;
   onLogout: () => void;
@@ -62,6 +63,7 @@ export function MemberRaportView({
   portal,
   submittedCount,
   peerBadge,
+  showRankings,
   onNavigate,
   onLogout,
   onNotify,
@@ -187,6 +189,7 @@ export function MemberRaportView({
       logoDataUrl={snapshot?.logoDataUrl}
       peerBadge={peerBadge}
       raportReady={Boolean(snapshot)}
+      showRankings={showRankings}
       onNavigate={onNavigate}
       onLogout={onLogout}
     >

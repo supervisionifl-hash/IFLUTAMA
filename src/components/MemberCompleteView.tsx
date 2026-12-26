@@ -7,6 +7,7 @@ interface MemberCompleteViewProps {
   evaluatorName: string;
   totalCount: number;
   showRatersMenu?: boolean;
+  showRankings?: boolean;
   onViewList: () => void;
   onNavigate: (target: MemberNavKey) => void;
   onLogout: () => void;
@@ -16,6 +17,7 @@ export function MemberCompleteView({
   periodName,
   evaluatorName,
   totalCount,
+  showRankings,
   onViewList,
   onNavigate,
   onLogout,
@@ -26,6 +28,7 @@ export function MemberCompleteView({
       active="peer"
       memberName={evaluatorName}
       peerBadge={`${totalCount}/${totalCount}`}
+      showRankings={showRankings}
       onNavigate={onNavigate}
       onLogout={onLogout}
     >

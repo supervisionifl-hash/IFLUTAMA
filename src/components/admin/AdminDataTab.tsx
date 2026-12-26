@@ -43,12 +43,18 @@ import {
   saveMember,
   syncRaterStatusesForPeriod,
 } from '../../lib/firestoreService';
+import {
+  detectMemberLevel,
+  MEMBER_LEVEL_OPTIONS,
+  resolveMemberLevel,
+} from '../../lib/rankingUtils';
 import { loadAttendanceEvents } from '../../lib/raportService';
 import type {
   AdminDashboardData,
   AdminMember,
   AttendanceEvent,
   MemberCategory,
+  MemberLevel,
   RelationshipRole,
 } from '../../lib/types';
 import { downloadCsvFile, generateRandomAccessCode } from '../../lib/utils';
@@ -170,6 +176,7 @@ export function AdminDataTab({
   const [mEmail, setMEmail] = useState('');
   const [mWhatsapp, setMWhatsapp] = useState('');
   const [mKategori, setMKategori] = useState<MemberCategory>('staf');
+  const [mLevel, setMLevel] = useState<MemberLevel | ''>('');
   const [mEventIds, setMEventIds] = useState<string[]>([]);
   const [mJoinDate, setMJoinDate] = useState('');
   const [mActive, setMActive] = useState(true);
@@ -187,12 +194,13 @@ export function AdminDataTab({
       email: mEmail,
       wa: mWhatsapp,
       kategori: mKategori,
+      level: mLevel,
       eventIds: [...mEventIds].sort(),
       joinDate: mJoinDate,
       active: mActive,
     });
     return current !== mInitialSnapshot;
-  }, [showMemberForm, mCode, mName, mRole, mDept, mDiv, mEmail, mWhatsapp, mKategori, mEventIds, mJoinDate, mActive, mInitialSnapshot]);
+  }, [showMemberForm, mCode, mName, mRole, mDept, mDiv, mEmail, mWhatsapp, mKategori, mLevel, mEventIds, mJoinDate, mActive, mInitialSnapshot]);
 
   // --- Manual Assignment Form ---
   const [newEvId, setNewEvId] = useState('');
@@ -501,6 +509,7 @@ export function AdminDataTab({
     setMEmail('');
     setMWhatsapp('');
     setMKategori('staf');
+    setMLevel('');
     setMEventIds([]);
     setMJoinDate('');
     setMActive(true);
@@ -514,6 +523,7 @@ export function AdminDataTab({
         email: '',
         wa: '',
         kategori: 'staf',
+        level: '',
         eventIds: [],
         joinDate: '',
         active: true,
@@ -524,6 +534,7 @@ export function AdminDataTab({
 
   const openEditMember = (m: AdminMember) => {
     const cat = getMemberCategory(m);
+    const resolvedLvl = resolveMemberLevel(m);
     const evIds = cat === 'staf' ? getMemberEventIds(m) : [];
     const jDate = m.joinDate ?? '';
     setEditingMember(m);
@@ -535,6 +546,7 @@ export function AdminDataTab({
     setMEmail(m.email);
     setMWhatsapp(m.whatsapp ?? '');
     setMKategori(cat);
+    setMLevel(resolvedLvl);
     setMEventIds(evIds);
     setMJoinDate(jDate);
     setMActive(m.active);
@@ -548,6 +560,7 @@ export function AdminDataTab({
         email: m.email,
         wa: m.whatsapp ?? '',
         kategori: cat,
+        level: resolvedLvl,
         eventIds: [...evIds].sort(),
         joinDate: jDate,
         active: m.active,
@@ -576,6 +589,7 @@ export function AdminDataTab({
           email: mEmail.trim(),
           whatsapp: mWhatsapp.trim(),
           kategori: mKategori,
+          level: mLevel,
           eventIds: mKategori === 'staf' ? mEventIds : [],
           joinDate: mJoinDate.trim(),
           active: mActive,
@@ -625,6 +639,7 @@ export function AdminDataTab({
           email: m.email,
           whatsapp: m.whatsapp ?? '',
           kategori: getMemberCategory(m),
+          level: m.level,
           eventIds: getMemberEventIds(m),
           joinDate: m.joinDate ?? '',
           active: !m.active,
@@ -1348,6 +1363,41 @@ export function AdminDataTab({
                   </p>
                 </div>
                 <div className="sm:col-span-2 pt-2 border-t border-[#E2E8F0]">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-[14px] font-semibold text-[#0F2544]">
+                      Level Jabatan (untuk Peringkat)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setMLevel(detectMemberLevel(mRole))}
+                      className="text-xs font-semibold text-[#0B6B63] underline cursor-pointer"
+                    >
+                      Deteksi dari jabatan
+                    </button>
+                  </div>
+                  <select
+                    value={mLevel}
+                    onChange={(e) => setMLevel(e.target.value as MemberLevel | '')}
+                    className={`w-full min-h-[44px] px-3.5 rounded-xl border bg-white text-[15px] text-[#0F2544] focus:outline-none focus:border-[#0D9488] ${
+                      !mLevel && mKategori !== 'tidak_dinilai' ? 'border-[#D97706] bg-[#FFFBEB]' : 'border-[#CBD5E1]'
+                    }`}
+                  >
+                    <option value="">Belum dikenali — pilih manual</option>
+                    {MEMBER_LEVEL_OPTIONS.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-[12px] text-[#52637A]">
+                    {mLevel === 'Executive Director'
+                      ? 'Executive Director hanya ikut Anggota Terbaik (tidak ikut Direktur, Staff, atau Departemen).'
+                      : !mLevel && mKategori !== 'tidak_dinilai'
+                        ? 'Jabatan belum dikenali otomatis. Silakan pilih level yang sesuai.'
+                        : 'Diisi otomatis dari jabatan dan bisa diubah bila diperlukan.'}
+                  </p>
+                </div>
+                <div className="sm:col-span-2 pt-2 border-t border-[#E2E8F0]">
                   <label className="block text-[14px] font-semibold text-[#0F2544] mb-1.5">
                     Kategori Kehadiran &amp; Keaktifan
                   </label>
@@ -1514,6 +1564,23 @@ export function AdminDataTab({
                               {m.role || 'Anggota'}
                               {m.email ? ` · ${m.email}` : ''}
                             </p>
+                            {(() => {
+                              const lvl = resolveMemberLevel(m);
+                              const isTidak = getMemberCategory(m) === 'tidak_dinilai';
+                              if (isTidak) return null;
+                              if (!lvl) {
+                                return (
+                                  <p className="text-[12px] font-semibold text-[#B45309] mt-0.5">
+                                    Level belum dikenali — klik Ubah
+                                  </p>
+                                );
+                              }
+                              return (
+                                <p className="text-[12px] text-[#0B6B63] font-medium mt-0.5">
+                                  Level: {lvl}
+                                </p>
+                              );
+                            })()}
                           </td>
                           <td className="py-3 px-4 text-xs">
                             <p className={`font-semibold ${cat === 'dirman' ? 'text-[#1D4ED8]' : cat === 'tidak_dinilai' ? 'text-[#64748B]' : 'text-[#0F2544]'}`}>

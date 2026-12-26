@@ -126,7 +126,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'code', 'codeHash', 'name', 'role', 'department',
-          'division', 'email', 'whatsapp', 'kategori', 'eventIds', 'joinDate', 'active', 'createdAt', 'updatedAt'
+          'division', 'email', 'whatsapp', 'kategori', 'level', 'eventIds', 'joinDate', 'active', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidMemberCode(data.code)
@@ -138,6 +138,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() <= 200
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32))
         && (!('kategori' in data) || (data.kategori is string && data.kategori in ['staf', 'dirman', 'tidak_dinilai']))
+        && (!('level' in data) || (data.level is string && data.level in ['', 'Executive Director', 'Direktur', 'Manajer', 'Staff']))
         && (!('eventIds' in data) || (data.eventIds is list && data.eventIds.size() <= 50 && (data.eventIds.size() == 0 || data.eventIds[0] is string)))
         && (!('kategori' in data) || data.kategori != 'dirman' || !('eventIds' in data) || data.eventIds.size() == 0)
         && (!('joinDate' in data) || (data.joinDate is string && (data.joinDate == '' || data.joinDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))))
@@ -776,19 +777,67 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
 
-      // Member successful login logs (max 1 doc/member/UTC day, create-only for member, read/delete ADMIN ONLY)
+      // Member successful login logs (every login creates 1 doc; create-only for member, read/delete ADMIN ONLY)
       match /login_logs/{logId} {
         allow get, list, delete: if isAdmin();
         allow create: if isAdmin() || (
           isValidId(periodId)
+          && isValidId(logId)
           && incoming().keys().hasAll(['codeHash', 'loggedInAt'])
           && incoming().keys().hasOnly(['codeHash', 'loggedInAt'])
           && isValidCodeHash(incoming().codeHash)
           && incoming().loggedInAt == request.time
-          && logId == (incoming().codeHash + '_' + utcDateStr(request.time))
           && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(incoming().codeHash))
         );
         allow update: if false;
+      }
+
+      // Per-member login counter (totalCount increments by exactly 1 atomically with a new login_logs doc; read/delete ADMIN ONLY)
+      match /login_stats/{codeHash} {
+        allow get, list, delete: if isAdmin();
+        allow create: if isAdmin() || (
+          isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && incoming().keys().hasAll(['codeHash', 'totalCount', 'lastLoginAt', 'lastLogId'])
+          && incoming().keys().hasOnly(['codeHash', 'totalCount', 'lastLoginAt', 'lastLogId'])
+          && incoming().codeHash == codeHash
+          && incoming().totalCount is int
+          && incoming().totalCount == 1
+          && incoming().lastLoginAt == request.time
+          && isValidId(incoming().lastLogId)
+          && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash))
+          && !exists(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId))
+          && existsAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId))
+          && getAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId)).data.codeHash == codeHash
+          && getAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId)).data.loggedInAt == request.time
+        );
+        allow update: if isAdmin() || (
+          isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['totalCount', 'lastLoginAt', 'lastLogId'])
+          && incoming().codeHash == codeHash
+          && incoming().totalCount is int
+          && incoming().totalCount == existing().totalCount + 1
+          && incoming().lastLoginAt == request.time
+          && isValidId(incoming().lastLogId)
+          && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash))
+          && !exists(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId))
+          && existsAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId))
+          && getAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId)).data.codeHash == codeHash
+          && getAfter(/databases/$(database)/documents/periods/$(periodId)/login_logs/$(incoming().lastLogId)).data.loggedInAt == request.time
+        );
+      }
+
+      // Period ranking working config & manual overrides (ADMIN ONLY)
+      match /ranking_config/{configId} {
+        allow get, list, create, update, delete: if isAdmin();
+      }
+
+      // Published per-member ranking snapshots (pre-stripped for top3/showScores; member get only by valid codeHash, NO list)
+      match /member_rankings/{codeHash} {
+        allow get: if isAdmin() || (isValidId(periodId) && isValidCodeHash(codeHash));
+        allow list: if isAdmin();
+        allow create, update, delete: if isAdmin() && isValidId(periodId) && isValidCodeHash(codeHash);
       }
     }
   }

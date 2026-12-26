@@ -112,6 +112,7 @@ import type {
 import { downloadCsvFile } from '../../lib/utils';
 import { AdminEmailTemplateEditor } from './AdminEmailTemplateEditor';
 import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
+import { AdminRankingsTab } from './AdminRankingsTab';
 
 interface AdminRaportTabProps {
   data: AdminDashboardData;
@@ -120,7 +121,7 @@ interface AdminRaportTabProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-type SubTab = 'rekap' | 'pertemuan' | 'import' | 'config' | 'links' | 'email_raport';
+type SubTab = 'rekap' | 'pertemuan' | 'import' | 'config' | 'links' | 'email_raport' | 'peringkat';
 type StatusFilter = 'all' | 'published' | 'draft' | 'incomplete';
 
 export function AdminRaportTab({
@@ -1340,12 +1341,14 @@ export function AdminRaportTab({
           {(sectionMode === 'raport'
             ? ([
                 { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
+                { key: 'peringkat', label: 'Peringkat' },
                 { key: 'config', label: 'Bobot & Grade' },
                 { key: 'links', label: 'Lampiran' },
                 { key: 'email_raport', label: `Kirim Email Raport (${stats.published})` },
               ] as const)
             : ([
                 { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
+                { key: 'peringkat', label: 'Peringkat' },
                 { key: 'pertemuan', label: `Pertemuan (${sortedMeetings.length})` },
                 { key: 'import', label: 'Impor CSV KPI' },
                 { key: 'config', label: 'Bobot & Grade' },
@@ -2448,6 +2451,18 @@ export function AdminRaportTab({
             </div>
           )}
         </section>
+      )}
+
+      {/* === SUB TAB: PERINGKAT PERIODE === */}
+      {subTab === 'peringkat' && (
+        <AdminRankingsTab
+          periodId={period.id}
+          periodName={period.name}
+          members={members}
+          publishedMap={publishedMap}
+          currentAdminEmail={currentAdminEmail}
+          onNotify={onNotify}
+        />
       )}
 
       {/* === SUB TAB 4: LAMPIRAN UMUM & DRIVE === */}

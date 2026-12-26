@@ -19,6 +19,9 @@ const MemberProfileView = lazy(() =>
 const MemberRaportView = lazy(() =>
   import('./components/MemberRaportView').then((m) => ({ default: m.MemberRaportView }))
 );
+const MemberRankingsView = lazy(() =>
+  import('./components/MemberRankingsView').then((m) => ({ default: m.MemberRankingsView }))
+);
 const MemberRatersView = lazy(() =>
   import('./components/MemberRatersView').then((m) => ({ default: m.MemberRatersView }))
 );
@@ -42,7 +45,7 @@ import {
 import type { PortalAssignmentItem } from './lib/types';
 
 type RoutePath = '/' | '/admin';
-type MemberScreen = 'profile' | 'dashboard' | 'assess' | 'complete' | 'raters' | 'raport';
+type MemberScreen = 'profile' | 'dashboard' | 'assess' | 'complete' | 'raters' | 'raport' | 'rankings';
 
 function readRoute(): RoutePath {
   return window.location.pathname.startsWith('/admin') ? '/admin' : '/';
@@ -216,6 +219,8 @@ export default function App() {
         setMemberScreen('profile');
       } else if (target === 'raters') {
         setMemberScreen('raters');
+      } else if (target === 'rankings') {
+        setMemberScreen(bundle.rankingSnapshot ? 'rankings' : 'profile');
       } else if (target === 'profile') {
         setMemberScreen('raport');
       } else {
@@ -245,6 +250,21 @@ export default function App() {
             onSuccess={handleMemberLoginSuccess}
             onOpenAdmin={() => navigate('/admin')}
           />
+        ) : memberScreen === 'rankings' && bundle.rankingSnapshot ? (
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberRankingsView
+              period={bundle.period}
+              memberName={bundle.portal.evaluatorName}
+              peerBadge={
+                bundle.portal.assignments.length > 0
+                  ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
+                  : undefined
+              }
+              snapshot={bundle.rankingSnapshot}
+              onNavigate={handleMemberNav}
+              onLogout={handleMemberLogout}
+            />
+          </Suspense>
         ) : memberScreen === 'raters' ? (
           <Suspense fallback={<AppBootSkeleton />}>
             <MemberRatersView
@@ -256,6 +276,7 @@ export default function App() {
                   ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
                   : undefined
               }
+              showRankings={Boolean(bundle.rankingSnapshot)}
               onNavigate={handleMemberNav}
               onLogout={handleMemberLogout}
               onNotify={notify}
@@ -273,6 +294,7 @@ export default function App() {
                   ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
                   : undefined
               }
+              showRankings={Boolean(bundle.rankingSnapshot)}
               onNavigate={handleMemberNav}
               onBack={() => setMemberScreen('profile')}
               onLogout={handleMemberLogout}
@@ -305,6 +327,7 @@ export default function App() {
               evaluatorName={bundle.portal.evaluatorName}
               totalCount={bundle.portal.assignments.length}
               showRatersMenu={Boolean(bundle.period.allowMemberSeeRaters)}
+              showRankings={Boolean(bundle.rankingSnapshot)}
               onViewList={() => setMemberScreen('dashboard')}
               onNavigate={handleMemberNav}
               onLogout={handleMemberLogout}
@@ -316,6 +339,7 @@ export default function App() {
               period={bundle.period}
               portal={bundle.portal}
               submittedIds={bundle.submittedIds}
+              showRankings={Boolean(bundle.rankingSnapshot)}
               onSelectAssignment={handleSelectAssignment}
               onNavigate={handleMemberNav}
               onBackProfile={() => setMemberScreen('profile')}
@@ -329,6 +353,7 @@ export default function App() {
               codeHash={bundle.session.codeHash}
               portal={bundle.portal}
               submittedCount={bundle.submittedIds.length}
+              showRankings={Boolean(bundle.rankingSnapshot)}
               onNavigate={handleMemberNav}
               onLogout={handleMemberLogout}
             />
