@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useAppearance } from '../../lib/AppearanceContext';
+import { DEFAULT_PORTAL_URL } from '../../lib/constants';
 import { buildAppearancePdfOptions } from '../../lib/appearanceService';
 import { useBranding } from '../../lib/BrandingContext';
 import { useCopy } from '../../lib/CopyContext';
@@ -115,19 +116,36 @@ import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
 interface AdminRaportTabProps {
   data: AdminDashboardData;
   currentAdminEmail: string;
+  sectionMode?: 'full' | 'attendance' | 'kpi' | 'raport';
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-type SubTab = 'rekap' | 'pertemuan' | 'import' | 'config' | 'links';
+type SubTab = 'rekap' | 'pertemuan' | 'import' | 'config' | 'links' | 'email_raport';
 type StatusFilter = 'all' | 'published' | 'draft' | 'incomplete';
 
-export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRaportTabProps) {
+export function AdminRaportTab({
+  data,
+  currentAdminEmail,
+  sectionMode = 'full',
+  onNotify,
+}: AdminRaportTabProps) {
   const { period, members, assignments, responses } = data;
   const { branding } = useBranding();
   const { copy } = useCopy();
   const { config: appearanceConfig, photos: appearancePhotos } = useAppearance();
   const periodMonths = useMemo(() => getKpiMonthsForPeriod(period.name), [period.name]);
-  const [subTab, setSubTab] = useState<SubTab>('rekap');
+  const [subTab, setSubTab] = useState<SubTab>(() =>
+    sectionMode === 'attendance' ? 'pertemuan' : sectionMode === 'kpi' ? 'import' : 'rekap'
+  );
+
+  useEffect(() => {
+    if (sectionMode === 'attendance') setSubTab('pertemuan');
+    else if (sectionMode === 'kpi') setSubTab('import');
+    else if (sectionMode === 'raport' && (subTab === 'pertemuan' || subTab === 'import')) {
+      setSubTab('rekap');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectionMode]);
 
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<RaportConfig>(DEFAULT_RAPORT_CONFIG);
@@ -207,7 +225,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   const [emailSettings, setEmailSettings] = useState<EmailSettingsDoc>(() =>
     cloneDefaultEmailSettings()
   );
-  const [portalUrl, setPortalUrl] = useState(() => window.location.origin);
+  const [portalUrl, setPortalUrl] = useState(DEFAULT_PORTAL_URL);
   const [gmailConnected, setGmailConnected] = useState(() => Boolean(getCachedGmailToken()));
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [emailTemplateOpen, setEmailTemplateOpen] = useState(false);
@@ -686,7 +704,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     const token = await ensureGmailToken();
     if (!token) return;
 
-    const cleanUrl = portalUrl.trim() || window.location.origin;
+    const cleanUrl = portalUrl.trim() || DEFAULT_PORTAL_URL;
     setBulkEmailSending(true);
     let terkirim = 0;
     let tidakTerkirim = 0;
@@ -803,7 +821,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       onNotify('error', 'Terbitkan raport terlebih dahulu sebelum mengirim email.');
       return;
     }
-    const cleanUrl = portalUrl.trim() || window.location.origin;
+    const cleanUrl = portalUrl.trim() || DEFAULT_PORTAL_URL;
 
     if (!isValidRecipientEmail(target.member.email)) {
       const errorMsg = 'Email belum diisi atau tidak valid';
@@ -1300,47 +1318,68 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Raport Anggota</h2>
+        <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">
+          {sectionMode === 'attendance'
+            ? 'Kehadiran & Keaktifan'
+            : sectionMode === 'kpi'
+              ? 'KPI'
+              : 'Raport Anggota'}
+        </h2>
         <p className="mt-1 text-[16px] text-[#4A5D75]">
-          Kelola nilai, atur aturan penilaian, lalu terbitkan raport dan PDF untuk setiap anggota.
+          {sectionMode === 'attendance'
+            ? 'Kelola Program/Event, daftar pertemuan, dan impor nilai kehadiran serta keaktifan.'
+            : sectionMode === 'kpi'
+              ? 'Impor CSV nilai KPI bulanan dan pantau rekapitulasi setiap anggota.'
+              : 'Kelola rekap & terbit, bobot & grade, lampiran, serta pengiriman email pemberitahuan raport.'}
         </p>
       </div>
 
       {/* Sub-navigation capsule pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {(
-          [
-            { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
-            { key: 'pertemuan', label: `Pertemuan (${sortedMeetings.length})` },
-            { key: 'import', label: 'Impor CSV KPI' },
-            { key: 'config', label: 'Aturan Nilai & Bobot' },
-            { key: 'links', label: 'Lampiran' },
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setSubTab(t.key)}
-            className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer press-scale ${
-              subTab === t.key
-                ? 'bg-[#0F2544] text-white shadow-sm'
-                : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {sectionMode !== 'attendance' && sectionMode !== 'kpi' && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {(sectionMode === 'raport'
+            ? ([
+                { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
+                { key: 'config', label: 'Bobot & Grade' },
+                { key: 'links', label: 'Lampiran' },
+                { key: 'email_raport', label: `Kirim Email Raport (${stats.published})` },
+              ] as const)
+            : ([
+                { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
+                { key: 'pertemuan', label: `Pertemuan (${sortedMeetings.length})` },
+                { key: 'import', label: 'Impor CSV KPI' },
+                { key: 'config', label: 'Bobot & Grade' },
+                { key: 'links', label: 'Lampiran' },
+                { key: 'email_raport', label: `Kirim Email Raport (${stats.published})` },
+              ] as const)
+          ).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setSubTab(t.key)}
+              className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer press-scale ${
+                subTab === t.key
+                  ? 'bg-[#0F2544] text-white shadow-sm'
+                  : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Pre-publish reminder note */}
-      <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#DCE3EC] text-xs text-[#4A607A] space-y-1">
-        <p className="font-bold text-[#0F2544]">Pengingat Sebelum Diterbitkan:</p>
-        <ul className="list-disc pl-4 space-y-0.5 leading-relaxed">
-          <li>Berkas mentah di Google Drive bisa dibuka semua yang punya tautan — pastikan tidak memuat data peer, kode, atau catatan pribadi orang lain.</li>
-          <li>Pesan ditampilkan apa adanya (tanpa disaring/diperbaiki), jadi pastikan anggota menulis dengan sopan.</li>
-          <li>Penilai yang sedikit membuat penulis pesan lebih mudah ditebak.</li>
-        </ul>
-      </div>
+      {sectionMode !== 'attendance' && sectionMode !== 'kpi' && subTab === 'rekap' && (
+        <div className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#DCE3EC] text-xs text-[#4A607A] space-y-1">
+          <p className="font-bold text-[#0F2544]">Pengingat Sebelum Diterbitkan:</p>
+          <ul className="list-disc pl-4 space-y-0.5 leading-relaxed">
+            <li>Berkas mentah di Google Drive bisa dibuka semua yang punya tautan — pastikan tidak memuat data peer, kode, atau catatan pribadi orang lain.</li>
+            <li>Pesan ditampilkan apa adanya (tanpa disaring/diperbaiki), jadi pastikan anggota menulis dengan sopan.</li>
+            <li>Penilai yang sedikit membuat penulis pesan lebih mudah ditebak.</li>
+          </ul>
+        </div>
+      )}
 
       {/* === SUB TAB 1: REKAP & TERBIT === */}
       {subTab === 'rekap' && (
@@ -2176,9 +2215,9 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                     className="mt-0.5 accent-[#0D9488]"
                   />
                   <span>
-                    <strong className="block text-[#0F2544]">Tetap dibagi 3</strong>
+                    <strong className="block text-[#0F2544]">Komponen kosong dihitung 0</strong>
                     <span className="text-xs text-[#4A607A]">
-                      Komponen kosong dihitung 0. Jika bobot kustom, pakai bobot asli tanpa dibagi ulang.
+                      Jika bobot sama rata tetap dibagi 3; jika bobot kustom pakai bobot asli tanpa dibagi ulang.
                     </span>
                   </span>
                 </label>
@@ -2267,6 +2306,148 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             </div>
           </section>
         </form>
+      )}
+
+      {/* === SUB TAB 5: KIRIM EMAIL PEMBERITAHUAN RAPORT === */}
+      {subTab === 'email_raport' && (
+        <section className="ios-card p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+            <div className="max-w-2xl">
+              <h3 className="text-base font-bold text-[#0F2544] flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#0D9488]" />
+                <span>Kirim Email Pemberitahuan Raport Terbit</span>
+              </h3>
+              <p className="mt-1 text-xs sm:text-sm text-[#4A607A] leading-relaxed">
+                Kirim pemberitahuan melalui akun Gmail Anda kepada anggota yang raportnya sudah terbit (maks. {MAX_EMAILS_PER_RUN} per klik). Template email dapat diatur di menu <strong>Pengaturan &rarr; Template Email</strong>.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {gmailConnected ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F766E] px-2.5 py-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Gmail Siap</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={connectingGmail}
+                  onClick={handleConnectGmail}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>{connectingGmail ? 'Menghubungkan...' : 'Hubungkan Gmail'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={bulkEmailSending || unsentPublishedTargets.length === 0}
+                onClick={() => setConfirmBulkEmail(true)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0F2544] hover:bg-[#17345D] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>Kirim Semua Belum Terkirim ({unsentPublishedTargets.length})</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-3.5">
+              <p className="text-xs text-[#64748B]">Terkirim</p>
+              <p className="mt-1 text-xl font-mono font-bold text-[#0F766E] tabular-nums">{raportEmailSummary.sent}</p>
+            </div>
+            <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-3.5">
+              <p className="text-xs text-[#64748B]">Belum Dikirim</p>
+              <p className="mt-1 text-xl font-mono font-bold text-[#0F2544] tabular-nums">{raportEmailSummary.pending}</p>
+            </div>
+            <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-3.5">
+              <p className="text-xs text-[#64748B]">Tidak Terkirim (Email Kosong)</p>
+              <p className="mt-1 text-xl font-mono font-bold text-[#B45309] tabular-nums">{raportEmailSummary.missing}</p>
+            </div>
+            <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-3.5">
+              <p className="text-xs text-[#64748B]">Gagal</p>
+              <p className="mt-1 text-xl font-mono font-bold text-[#B91C1C] tabular-nums">{raportEmailSummary.failed}</p>
+            </div>
+          </div>
+
+          <div className="max-w-xl">
+            <label htmlFor="raport-email-portal-url" className="block text-xs font-semibold text-[#334E68] mb-1">
+              Tautan Portal pada Email
+            </label>
+            <input
+              id="raport-email-portal-url"
+              type="url"
+              value={portalUrl}
+              onChange={(e) => setPortalUrl(e.target.value)}
+              placeholder="https://..."
+              className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs sm:text-sm font-mono text-[#0F2544]"
+            />
+          </div>
+
+          {bulkEmailProgress && (
+            <div className="p-3 rounded-xl bg-[#ECFDF9] border border-[#99F6E4] text-xs font-semibold text-[#0B6B63]">
+              {bulkEmailProgress}
+            </div>
+          )}
+
+          {stats.published === 0 ? (
+            <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-6 text-center text-sm text-[#4A607A]">
+              Belum ada raport yang diterbitkan pada periode ini. Terbitkan raport terlebih dahulu di tab <strong>Rekap &amp; Terbit</strong>.
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
+              <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                <thead className="bg-[#F8FAFC] border-b border-[#DCE3EC] text-[#334E68]">
+                  <tr>
+                    <th className="py-2.5 px-3 font-semibold">Anggota</th>
+                    <th className="py-2.5 px-3 font-semibold">Email</th>
+                    <th className="py-2.5 px-3 font-semibold">Versi</th>
+                    <th className="py-2.5 px-3 font-semibold">Status Email</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EDF2F7]">
+                  {computedList
+                    .filter((c) => Boolean(publishedMap[c.member.id]))
+                    .map((c) => {
+                      const pub = publishedMap[c.member.id];
+                      const eLog = raportEmailLogs[c.member.id];
+                      return (
+                        <tr key={c.member.id}>
+                          <td className="py-2.5 px-3 font-medium text-[#0F2544]">{c.member.name}</td>
+                          <td className="py-2.5 px-3 font-mono text-xs text-[#4A607A]">
+                            {c.member.email || <span className="text-[#B45309]">(kosong)</span>}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-xs text-[#0F2544]">v{pub.version}</td>
+                          <td className="py-2.5 px-3 text-xs">
+                            {eLog?.status === 'sent' ? (
+                              <span className="font-semibold text-[#0F766E]">Terkirim</span>
+                            ) : eLog?.status === 'tidak terkirim' ? (
+                              <span className="font-semibold text-[#B45309]" title={eLog.error}>Tidak terkirim</span>
+                            ) : eLog?.status === 'failed' ? (
+                              <span className="font-semibold text-[#B91C1C]" title={eLog.error}>Gagal</span>
+                            ) : (
+                              <span className="text-[#64748B]">Belum dikirim</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <button
+                              type="button"
+                              disabled={sendingEmailId === c.member.id || bulkEmailSending}
+                              onClick={() => setSingleEmailTarget(c)}
+                              className="min-h-[32px] px-3 rounded-lg border border-[#99F6E4] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <Mail className="w-3.5 h-3.5" />
+                              <span>{eLog?.status === 'sent' ? 'Kirim Ulang' : 'Kirim'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
 
       {/* === SUB TAB 4: LAMPIRAN UMUM & DRIVE === */}
@@ -2967,7 +3148,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                   <p>
                     Mode periode ini:{' '}
                     <strong>
-                      {currentMissingMode === 'divide_3' ? 'Tetap dibagi 3' : 'Dibagi sesuai yang terisi'}
+                      {currentMissingMode === 'divide_3' ? 'Komponen kosong dihitung 0' : 'Dibagi sesuai yang terisi'}
                     </strong>
                     .{' '}
                     {currentMissingMode === 'divide_3'
@@ -3083,7 +3264,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs sm:text-sm text-[#92400E] space-y-2">
               <p className="font-bold">
                 Anggota terdampak komponen kosong ({incompleteMembers.length}) — Mode:{' '}
-                {currentMissingMode === 'divide_3' ? 'Tetap dibagi 3' : 'Dibagi sesuai yang terisi'}
+                {currentMissingMode === 'divide_3' ? 'Komponen kosong dihitung 0' : 'Dibagi sesuai yang terisi'}
               </p>
               <p className="text-xs">
                 {currentMissingMode === 'divide_3'
@@ -3169,7 +3350,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                     grade: previewEmailTarget.grade,
                     periodName: period.name,
                   },
-                  portalUrl: portalUrl.trim() || window.location.origin,
+                  portalUrl: portalUrl.trim() || DEFAULT_PORTAL_URL,
                   periodName: period.name,
                   emailSettings,
                 }).subject
@@ -3194,7 +3375,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                   grade: previewEmailTarget.grade,
                   periodName: period.name,
                 },
-                portalUrl: portalUrl.trim() || window.location.origin,
+                portalUrl: portalUrl.trim() || DEFAULT_PORTAL_URL,
                 periodName: period.name,
                 emailSettings,
               }).htmlBody
@@ -3275,7 +3456,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       <ConfirmModal
         open={confirmBulkEmail}
         title="Kirim Email Raport ke Anggota Belum Terkirim?"
-        description={`Akan memproses ${Math.min(unsentPublishedTargets.length, MAX_EMAILS_PER_RUN)} anggota yang raportnya sudah terbit dan belum berstatus "Email terkirim" (maks. ${MAX_EMAILS_PER_RUN} per klik) melalui akun Gmail Anda. Anggota dengan email kosong/tidak valid ditandai "tidak terkirim". Tautan: ${portalUrl.trim() || window.location.origin}`}
+        description={`Akan memproses ${Math.min(unsentPublishedTargets.length, MAX_EMAILS_PER_RUN)} anggota yang raportnya sudah terbit dan belum berstatus "Email terkirim" (maks. ${MAX_EMAILS_PER_RUN} per klik) melalui akun Gmail Anda. Anggota dengan email kosong/tidak valid ditandai "tidak terkirim". Tautan: ${portalUrl.trim() || DEFAULT_PORTAL_URL}`}
         confirmLabel="Ya, Kirim Email"
         loading={bulkEmailSending}
         onConfirm={handleConfirmBulkRaportEmail}

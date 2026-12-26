@@ -4,7 +4,7 @@ import { MAX_LOGIN_ATTEMPTS } from '../lib/constants';
 import { useCopy } from '../lib/CopyContext';
 import { formatReadableError } from '../lib/firebase';
 import { loginMemberWithCode, type MemberPortalBundle } from '../lib/firestoreService';
-import { formatCountdown, getLoginAttemptState, isValidLoginOrCsvCode, normalizeCodeString } from '../lib/utils';
+import { formatCountdown, getLoginAttemptState, isValidMemberCode, normalizeCodeString } from '../lib/utils';
 import { BrandLogo } from './BrandLogo';
 
 interface MemberLoginViewProps {
@@ -40,7 +40,7 @@ export function MemberLoginView({ periodName, onSuccess, onOpenAdmin }: MemberLo
   }, [isLocked, lockUntil]);
 
   const normalizedCode = normalizeCodeString(code);
-  const canSubmit = isValidLoginOrCsvCode(normalizedCode);
+  const canSubmit = isValidMemberCode(normalizedCode);
 
   const handleChange = (raw: string) => {
     // Allow letters, digits, spaces, and hyphens so users can paste freely
@@ -157,7 +157,7 @@ export function MemberLoginView({ periodName, onSuccess, onOpenAdmin }: MemberLo
                   disabled={isLocked || loading}
                   value={code}
                   onChange={(e) => handleChange(e.target.value)}
-                  placeholder="7K3M-9P2X-4W8Q"
+                  placeholder="XXXX-XXXX-XXXX"
                   aria-invalid={Boolean(error)}
                   className="ios-input min-h-[54px] sm:min-h-[60px] text-center font-mono text-[19px] sm:text-[22px] font-semibold tracking-[0.14em] uppercase placeholder:text-[#5C6E86]/70 placeholder:tracking-[0.12em] disabled:opacity-60"
                 />

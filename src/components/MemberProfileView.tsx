@@ -16,7 +16,7 @@ import {
 } from '../lib/firestoreService';
 import { fetchMemberPublishedRaport } from '../lib/raportService';
 import type { MemberPortal, Period } from '../lib/types';
-import { formatDeadlineId, getInitials } from '../lib/utils';
+import { formatDeadlineId, getInitials, isPeriodClosedNow } from '../lib/utils';
 import { AnimatedNumber } from './AnimatedNumber';
 import { BrandLogo } from './BrandLogo';
 import { MemberPortalHeader, type MemberNavKey } from './MemberPortalHeader';
@@ -301,7 +301,7 @@ export function MemberProfileView({
               <p className="text-[14px] font-semibold text-[#334E68]">Status Periode</p>
               <p className="text-[18px] font-bold text-[#0F2544]">{period.name}</p>
               <p className="text-[16px] text-[#334E68]">
-                {period.isOpen ? 'Penilaian sedang dibuka.' : 'Penilaian sedang ditutup.'}{' '}
+                {isPeriodClosedNow(period) ? 'Sudah ditutup.' : 'Penilaian sedang dibuka.'}{' '}
                 {period.deadline ? `Tenggat: ${formatDeadlineId(period.deadline)}.` : ''}
               </p>
               <p className="text-[14px] font-semibold text-[#0B6B63] pt-1">

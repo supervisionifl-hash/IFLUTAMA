@@ -40,7 +40,6 @@ import {
   importAssignmentsFromPreview,
   importMembersFromPreview,
   removeAssignment,
-  resetEverythingToZero,
   saveMember,
   syncRaterStatusesForPeriod,
 } from '../../lib/firestoreService';
@@ -59,9 +58,9 @@ import { Modal } from '../Modal';
 interface AdminDataTabProps {
   data: AdminDashboardData;
   initialSubTab?: 'import' | 'members' | 'assignments';
+  mode?: 'full' | 'members_only' | 'assignments_only';
   onRefresh: () => Promise<void>;
   onPatchData?: (updater: (prev: AdminDashboardData) => AdminDashboardData) => void;
-  onResetAllDone: () => Promise<void>;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -70,17 +69,23 @@ type SubTab = 'import' | 'members' | 'assignments';
 export function AdminDataTab({
   data,
   initialSubTab = 'members',
+  mode = 'full',
   onRefresh,
   onPatchData,
-  onResetAllDone,
   onNotify,
 }: AdminDataTabProps) {
   const { period, members, assignments, responses } = data;
-  const [subTab, setSubTab] = useState<SubTab>(initialSubTab);
+  const resolveInitialTab = (tab: SubTab): SubTab => {
+    if (mode === 'members_only') return tab === 'import' ? 'import' : 'members';
+    if (mode === 'assignments_only') return tab === 'import' ? 'import' : 'assignments';
+    return tab;
+  };
+  const [subTab, setSubTab] = useState<SubTab>(() => resolveInitialTab(initialSubTab));
 
   useEffect(() => {
-    setSubTab(initialSubTab);
-  }, [initialSubTab]);
+    setSubTab(resolveInitialTab(initialSubTab));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSubTab, mode]);
 
   // --- Attendance Events State ---
   const [events, setEvents] = useState<AttendanceEvent[]>([]);
@@ -196,9 +201,7 @@ export function AdminDataTab({
   const [savingSingleAsg, setSavingSingleAsg] = useState(false);
   const [asgSearch, setAsgSearch] = useState('');
 
-  // --- Reset All / Delete Single Member ---
-  const [confirmResetAll, setConfirmResetAll] = useState(false);
-  const [resettingAll, setResettingAll] = useState(false);
+  // --- Delete Single Member ---
   const [deleteTarget, setDeleteTarget] = useState<AdminMember | null>(null);
   const [deletingSingle, setDeletingSingle] = useState(false);
   const [syncingRaters, setSyncingRaters] = useState(false);
@@ -250,22 +253,6 @@ export function AdminDataTab({
       ]
     );
     onNotify('success', 'Template pembagian.csv berhasil diunduh.');
-  };
-
-  const handleConfirmResetAll = async () => {
-    setResettingAll(true);
-    try {
-      await resetEverythingToZero();
-      setConfirmResetAll(false);
-      setMemberPreview(null);
-      setAssignPreview(null);
-      await onResetAllDone();
-      onNotify('success', 'Seluruh data dan semua periode berhasil dihapus. Aplikasi kembali ke kondisi 0 data.');
-    } catch (err) {
-      onNotify('error', formatReadableError(err));
-    } finally {
-      setResettingAll(false);
-    }
   };
 
   const handleConfirmDeleteSingle = async () => {
@@ -750,12 +737,21 @@ export function AdminDataTab({
       {/* Sub-navigation tabs + Sync button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex items-center gap-1 p-1 bg-[#E8EEF6] rounded-xl">
-          {(
-            [
-              { key: 'import', label: 'Impor CSV' },
-              { key: 'members', label: `Anggota (${members.length})` },
-              { key: 'assignments', label: `Pembagian (${assignments.length})` },
-            ] as const
+          {(mode === 'members_only'
+            ? ([
+                { key: 'members', label: `Anggota (${members.length})` },
+                { key: 'import', label: 'Impor CSV Anggota' },
+              ] as const)
+            : mode === 'assignments_only'
+              ? ([
+                  { key: 'assignments', label: `Pembagian (${assignments.length})` },
+                  { key: 'import', label: 'Impor CSV Pembagian' },
+                ] as const)
+              : ([
+                  { key: 'import', label: 'Impor CSV' },
+                  { key: 'members', label: `Anggota (${members.length})` },
+                  { key: 'assignments', label: `Pembagian (${assignments.length})` },
+                ] as const)
           ).map((tab) => (
             <button
               key={tab.key}
@@ -786,10 +782,13 @@ export function AdminDataTab({
       {subTab === 'import' && (
         <div className="space-y-6">
           {/* Import anggota.csv */}
+          {mode !== 'assignments_only' && (
           <section className="ios-card-form p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-[#0F2544]">1. Impor Data Anggota (anggota.csv)</h3>
+                <h3 className="text-base font-bold text-[#0F2544]">
+                  {mode === 'members_only' ? 'Impor Data Anggota (anggota.csv)' : '1. Impor Data Anggota (anggota.csv)'}
+                </h3>
                 <p className="mt-1 text-xs sm:text-sm text-[#4A607A]">
                   Format kolom: <span className="font-mono text-xs">kode, nama, jabatan, departemen, divisi, email, whatsapp, kategori, event</span>.
                   Kategori: <span className="font-mono text-xs">staf</span> / <span className="font-mono text-xs">dirman</span> / <span className="font-mono text-xs">tidak_dinilai</span>.
@@ -1003,12 +1002,16 @@ export function AdminDataTab({
               ) : null}
             </Modal>
           </section>
+          )}
 
           {/* Import pembagian.csv */}
+          {mode !== 'members_only' && (
           <section className="ios-card-form p-5 sm:p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-[#0F2544]">2. Impor Pembagian Penilai (pembagian.csv)</h3>
+                <h3 className="text-base font-bold text-[#0F2544]">
+                  {mode === 'assignments_only' ? 'Impor Pembagian Penilai (pembagian.csv)' : '2. Impor Pembagian Penilai (pembagian.csv)'}
+                </h3>
                 <p className="mt-1 text-xs sm:text-sm text-[#4A607A]">
                   Format kolom: <span className="font-mono text-xs">nama_penilai, nama_dinilai, peran_yang_dinilai</span>{' '}
                   (Atasan / Teman Sebaya / Bawahan). Sistem mengikuti isi file persis tanpa membuat aturan sendiri.
@@ -1201,6 +1204,7 @@ export function AdminDataTab({
               ) : null}
             </Modal>
           </section>
+          )}
         </div>
       )}
 
@@ -1210,16 +1214,6 @@ export function AdminDataTab({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-base font-bold text-[#0F2544]">Kelola Anggota</h3>
             <div className="flex flex-wrap items-center gap-2">
-              {members.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetAll(true)}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Hapus Semua</span>
-                </button>
-              )}
               <button
                 type="button"
                 onClick={openAddMember}
@@ -1701,38 +1695,6 @@ export function AdminDataTab({
           </div>
         </div>
       )}
-
-      {/* Mulai dari Awal / Reset Semua Danger Card on Import Tab */}
-      {subTab === 'import' && (
-        <section className="bg-[#FEF2F2] border border-[#FECACA] rounded-[24px] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h4 className="text-sm font-bold text-[#991B1B]">Reset Semua Data &amp; Semua Periode (0 Data)</h4>
-            <p className="mt-1 text-xs text-[#991B1B]/85 leading-relaxed">
-              Hapus permanen seluruh periode (termasuk <strong>{period.name}</strong> di atas), semua anggota,
-              pembagian, kode akses, log email, dan jawaban sehingga aplikasi benar-benar kosong (0 data).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setConfirmResetAll(true)}
-            className="min-h-[42px] px-4 rounded-xl bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>Hapus Semua Data</span>
-          </button>
-        </section>
-      )}
-
-      <ConfirmModal
-        open={confirmResetAll}
-        title="Hapus Semua Data & Semua Periode?"
-        description={`Tindakan ini akan menghapus permanen SELURUH periode (termasuk "${period.name}" di pemilih periode), semua anggota, pembagian, kode akses, status pengiriman email, jawaban penilaian, dan pengaturan aktif. Aplikasi benar-benar kembali ke 0 data.`}
-        confirmLabel="Ya, Hapus Semua (0 Data)"
-        danger
-        loading={resettingAll}
-        onConfirm={handleConfirmResetAll}
-        onCancel={() => setConfirmResetAll(false)}
-      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

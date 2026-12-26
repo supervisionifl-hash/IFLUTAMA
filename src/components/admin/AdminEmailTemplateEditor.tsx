@@ -7,6 +7,7 @@ import {
   Type,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_PORTAL_URL } from '../../lib/constants';
 import {
   ACCENT_PALETTES,
   MESH_PRESETS,
@@ -230,7 +231,7 @@ export function AdminEmailTemplateEditor({
   };
 
   const preview = useMemo(() => {
-    const safeUrl = portalUrl.trim() || window.location.origin;
+    const safeUrl = portalUrl.trim() || DEFAULT_PORTAL_URL;
     if (activeKind === 'raport') {
       return buildRaportPublishedEmail({
         member: sampleMember,

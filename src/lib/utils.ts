@@ -6,7 +6,6 @@ import {
   DEFAULT_QUESTION_ITEMS,
   DEFAULT_QUESTIONS,
   DRAFT_STORAGE_PREFIX,
-  LEGACY_CODE_REGEX,
   LOCKOUT_DURATION_MS,
   LOGIN_ATTEMPT_KEY,
   MAX_LOGIN_ATTEMPTS,
@@ -110,7 +109,6 @@ export async function sha256Hex(input: string): Promise<string> {
 /**
  * Normalizes an access code for comparison and hashing:
  * strips surrounding quotes, whitespace, and hyphens, then uppercases.
- * Legacy 5-digit codes (e.g. "00101") remain unchanged so unmigrated members can still log in.
  */
 export function normalizeCodeString(raw: string): string {
   const stripped = String(raw ?? '')
@@ -122,7 +120,7 @@ export function normalizeCodeString(raw: string): string {
   return stripped;
 }
 
-/** Formats a valid 12-char code as XXXX-XXXX-XXXX; preserves legacy 5-digit codes as-is. */
+/** Formats a valid 12-char code as XXXX-XXXX-XXXX. */
 export function formatCodeDisplay(raw: string): string {
   const norm = normalizeCodeString(raw);
   if (CODE_NORMALIZED_REGEX.test(norm)) {
@@ -133,15 +131,6 @@ export function formatCodeDisplay(raw: string): string {
 
 export function isValidMemberCode(raw: string): boolean {
   return CODE_NORMALIZED_REGEX.test(normalizeCodeString(raw));
-}
-
-export function isValidLegacyCode(raw: string): boolean {
-  return LEGACY_CODE_REGEX.test(normalizeCodeString(raw));
-}
-
-export function isValidLoginOrCsvCode(raw: string): boolean {
-  const norm = normalizeCodeString(raw);
-  return CODE_NORMALIZED_REGEX.test(norm) || LEGACY_CODE_REGEX.test(norm);
 }
 
 export async function hashMemberCode(periodId: string, rawCode: string): Promise<string> {
@@ -248,13 +237,97 @@ export function normalizeRelationship(raw: string): RelationshipRole | undefined
 
 export function formatDeadlineId(isoDate: string): string {
   if (!isoDate) return 'Belum diatur';
-  const parsed = new Date(isoDate.length === 10 ? `${isoDate}T23:59:59` : isoDate);
+  const parsed = new Date(isoDate.length === 10 ? `${isoDate}T23:59:59+07:00` : isoDate);
   if (Number.isNaN(parsed.getTime())) return isoDate;
   return parsed.toLocaleDateString('id-ID', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Jakarta',
   });
+}
+
+/**
+ * Mengonversi tanggal tenggat (YYYY-MM-DD) menjadi Date akhir hari WIB (23:59:59+07:00).
+ * Tenggat kosong berarti periode tidak dikunci otomatis.
+ */
+export function deadlineDateToWibDate(deadline: string | null | undefined): Date | null {
+  const clean = String(deadline ?? '').trim();
+  if (!clean) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    const parsed = new Date(`${clean}T23:59:59+07:00`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const parsed = new Date(clean);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function getPeriodDeadlineMs(period: Pick<Period, 'deadline' | 'deadlineAt'> | null | undefined): number | null {
+  if (!period) return null;
+  const ts = period.deadlineAt as { toMillis?: () => number; seconds?: number } | Date | null | undefined;
+  if (ts) {
+    if (typeof (ts as { toMillis?: () => number }).toMillis === 'function') {
+      const ms = (ts as { toMillis: () => number }).toMillis();
+      if (Number.isFinite(ms)) return ms;
+    } else if (ts instanceof Date) {
+      const ms = ts.getTime();
+      if (Number.isFinite(ms)) return ms;
+    } else if (typeof (ts as { seconds?: number }).seconds === 'number') {
+      return (ts as { seconds: number }).seconds * 1000;
+    }
+  }
+  const fallbackDate = deadlineDateToWibDate(period.deadline);
+  return fallbackDate ? fallbackDate.getTime() : null;
+}
+
+/** True jika periode ditutup manual (isOpen === false) atau tenggat WIB sudah lewat. */
+export function isPeriodClosedNow(
+  period: Pick<Period, 'isOpen' | 'deadline' | 'deadlineAt'> | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!period) return true;
+  if (!period.isOpen) return true;
+  const deadlineMs = getPeriodDeadlineMs(period);
+  if (deadlineMs !== null && nowMs > deadlineMs) return true;
+  return false;
+}
+
+/** Kunci tanggal UTC (YYYY-MM-DD) yang selaras dengan request.time di firestore.rules. */
+export function utcDateKey(date: Date = new Date()): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function buildLoginLogDocId(codeHash: string, date: Date = new Date()): string {
+  return `${codeHash}_${utcDateKey(date)}`;
+}
+
+/** Format timestamp ke tampilan WIB (dd MMM yyyy, HH.mm WIB). */
+export function formatDateTimeWib(input: unknown): string {
+  if (!input) return '—';
+  let date: Date | null = null;
+  if (input instanceof Date) {
+    date = input;
+  } else if (typeof (input as { toDate?: () => Date }).toDate === 'function') {
+    date = (input as { toDate: () => Date }).toDate();
+  } else if (typeof (input as { seconds?: number }).seconds === 'number') {
+    date = new Date((input as { seconds: number }).seconds * 1000);
+  } else if (typeof input === 'number' || typeof input === 'string') {
+    date = new Date(input);
+  }
+  if (!date || Number.isNaN(date.getTime())) return '—';
+  const formatted = date.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Jakarta',
+  });
+  return `${formatted} WIB`;
 }
 
 export function formatPercent(done: number, total: number): string {
@@ -421,16 +494,48 @@ export function parseCsvMatrix(rawText: string): { headers: string[]; rows: stri
 
   if (matrix.length === 0) return { headers: [], rows: [] };
   const headers = matrix[0].map((h) => h.toLowerCase().trim().replace(/\s+/g, '_'));
-  return { headers, rows: matrix.slice(1) };
+  const rows = matrix.slice(1).map((r) => r.map((cell) => unescapeCsvFormulaPrefix(cell)));
+  return { headers, rows };
 }
 
-export function isValid5DigitCode(code: string): boolean {
-  return LEGACY_CODE_REGEX.test(normalizeCodeString(code));
+/**
+ * Mengembalikan nilai asli sel CSV yang sebelumnya dinetralkan dengan tanda kutip tunggal
+ * di depan karakter formula (=, @, \t, +, -) agar impor ulang tetap terbaca sama persis.
+ */
+export function unescapeCsvFormulaPrefix(cell: string): string {
+  if (cell.length >= 2 && cell.startsWith("'")) {
+    const next = cell[1];
+    if (next === '=' || next === '@' || next === '\t' || next === '+' || next === '-') {
+      return cell.slice(1);
+    }
+  }
+  return cell;
 }
 
+const VALID_SIGNED_NUMBER_REGEX = /^[+-]?\d+([.,]\d+)?$/;
+const VALID_PHONE_REGEX = /^\+?\d[\d\s\-()]{6,20}$/;
+
+/**
+ * Mengamankan sel CSV dari formula injection di Excel/Sheets.
+ * Sel berawalan =, @, atau tab selalu dinetralkan dengan prefix '.
+ * Sel berawalan + atau - dinetralkan KECUALI merupakan angka atau nomor telepon yang valid.
+ */
 export function escapeCsvCell(value: string | number | boolean): string {
-  const str = String(value ?? '');
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+  let str = String(value ?? '');
+  if (str.length > 0) {
+    const first = str[0];
+    if (first === '=' || first === '@' || first === '\t') {
+      str = `'${str}`;
+    } else if (first === '+' || first === '-') {
+      const trimmed = str.trim();
+      const isPlainNumber = VALID_SIGNED_NUMBER_REGEX.test(trimmed);
+      const isPhone = first === '+' && VALID_PHONE_REGEX.test(trimmed);
+      if (!isPlainNumber && !isPhone) {
+        str = `'${str}`;
+      }
+    }
+  }
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;

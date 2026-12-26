@@ -3,14 +3,21 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
+  Timestamp,
   updateDoc,
+  where,
   writeBatch,
+  type QueryDocumentSnapshot,
   type WriteBatch,
 } from 'firebase/firestore';
 import {
@@ -37,6 +44,7 @@ import type {
   AttendanceEvent,
   EmailLog,
   EmailLogStatus,
+  LoginLog,
   MemberCategory,
   MemberPortal,
   MemberSession,
@@ -51,13 +59,14 @@ import type {
   RelationshipRole,
 } from './types';
 import {
+  buildLoginLogDocId,
   clearLoginAttempts,
+  deadlineDateToWibDate,
   formatCodeDisplay,
   generateRandomAccessCode,
   getLoginAttemptState,
   hashMemberCode,
-  isValidLegacyCode,
-  isValidLoginOrCsvCode,
+  isValidMemberCode,
   isValidWhatsapp,
   makeAssignmentId,
   makeMemberId,
@@ -197,6 +206,72 @@ async function buildMovePublishedRaportOps(
   return { opsByOldHash, movedCount };
 }
 
+/**
+ * Memindahkan seluruh dokumen login_logs dari oldHash ke newHash saat kode anggota diganti,
+ * mempertahankan timestamp asli loggedInAt dan menghapus dokumen lama agar riwayat tetap terhubung.
+ */
+async function moveLoginLogsForHashPairs(
+  periodId: string,
+  pairs: Array<{ oldHash: string; newHash: string }>
+): Promise<number> {
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  let moved = 0;
+  const seen = new Set<string>();
+
+  for (const { oldHash, newHash } of pairs) {
+    if (!oldHash || !newHash || oldHash === newHash || seen.has(oldHash)) continue;
+    seen.add(oldHash);
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'periods', periodId, 'login_logs'),
+          where('codeHash', '==', oldHash),
+          limit(500)
+        )
+      );
+      for (const d of snap.docs) {
+        const data = d.data() as { codeHash?: string; loggedInAt?: unknown };
+        const suffixIdx = d.id.lastIndexOf('_');
+        const dateSuffix = suffixIdx > 0 ? d.id.slice(suffixIdx + 1) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateSuffix)) continue;
+        const newRef = doc(db, 'periods', periodId, 'login_logs', `${newHash}_${dateSuffix}`);
+        const oldRef = d.ref;
+        ops.push((batch) => {
+          batch.set(newRef, {
+            codeHash: newHash,
+            loggedInAt: data.loggedInAt ?? serverTimestamp(),
+          });
+          batch.delete(oldRef);
+        });
+        moved++;
+      }
+    } catch {
+      // Tetap lanjut agar pergantian kode tidak gagal total bila query log terhalang
+    }
+  }
+
+  if (ops.length > 0) {
+    await commitBatched(ops);
+  }
+  return moved;
+}
+
+/**
+ * Mencatat login anggota yang BERHASIL ke periods/{periodId}/login_logs/{codeHash}_{YYYY-MM-DD}.
+ * Maksimal 1 dokumen per anggota per hari (UTC). Gagal mencatat tidak pernah memblokir login.
+ */
+export async function recordMemberLoginLog(periodId: string, codeHash: string): Promise<void> {
+  try {
+    const logId = buildLoginLogDocId(codeHash);
+    await setDoc(doc(db, 'periods', periodId, 'login_logs', logId), {
+      codeHash,
+      loggedInAt: serverTimestamp(),
+    });
+  } catch {
+    // Sengaja diabaikan: dokumen hari ini mungkin sudah ada (create-only rule) atau jaringan sementara terputus.
+  }
+}
+
 // ============================================================
 // SESSION STORAGE HELPERS (NO PLAINTEXT CODE STORED)
 // ============================================================
@@ -303,7 +378,7 @@ export async function loginMemberWithCode(rawCode: string): Promise<MemberPortal
   }
 
   const normalized = normalizeCodeString(rawCode);
-  if (!isValidLoginOrCsvCode(normalized)) {
+  if (!isValidMemberCode(normalized)) {
     throw new Error('Masukkan kode akses 12 karakter (XXXX-XXXX-XXXX) dengan benar.');
   }
 
@@ -325,6 +400,8 @@ export async function loginMemberWithCode(rawCode: string): Promise<MemberPortal
   }
 
   clearLoginAttempts();
+  // Catat riwayat login secara asinkron tanpa menghalangi masuknya anggota
+  void recordMemberLoginLog(period.id, codeHash);
   const session = saveMemberSession(period.id, codeHash);
   return { ...bundle, session };
 }
@@ -511,11 +588,13 @@ export async function createPeriod(params: {
   const openQuestion = params.openQuestion !== undefined ? params.openQuestion.trim() : synced.openQuestion;
 
   try {
+    const deadlineDate = deadlineDateToWibDate(params.deadline);
     await setDoc(doc(db, 'periods', safeId), {
       id: safeId,
       name: params.name.trim(),
       isOpen: params.isOpen,
       deadline: params.deadline.trim(),
+      deadlineAt: deadlineDate ? Timestamp.fromDate(deadlineDate) : null,
       questions,
       questionItems,
       scaleQuestionIds: synced.scaleQuestionIds,
@@ -659,8 +738,13 @@ export async function updatePeriodSettings(
       localPatch.isOpen = patch.isOpen;
     }
     if (patch.deadline !== undefined) {
-      nextUpdates.deadline = patch.deadline.trim();
-      localPatch.deadline = patch.deadline.trim();
+      const cleanDeadline = patch.deadline.trim();
+      const deadlineDate = deadlineDateToWibDate(cleanDeadline);
+      const deadlineTs = deadlineDate ? Timestamp.fromDate(deadlineDate) : null;
+      nextUpdates.deadline = cleanDeadline;
+      nextUpdates.deadlineAt = deadlineTs;
+      localPatch.deadline = cleanDeadline;
+      localPatch.deadlineAt = deadlineTs;
     }
     if (patch.questionItems !== undefined) {
       const synced = syncLegacyPeriodFields(patch.questionItems);
@@ -696,6 +780,26 @@ export async function updatePeriodSettings(
     return localPatch;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `periods/${periodId}`);
+  }
+}
+
+/**
+ * Menyelaraskan field deadlineAt pada periode lama yang belum memiliki Timestamp WIB.
+ */
+export async function syncLegacyPeriodDeadline(period: Period): Promise<Period> {
+  if ('deadlineAt' in period && (period.deadlineAt === null || period.deadlineAt !== undefined)) {
+    return period;
+  }
+  const deadlineDate = deadlineDateToWibDate(period.deadline);
+  const deadlineTs = deadlineDate ? Timestamp.fromDate(deadlineDate) : null;
+  try {
+    await updateDoc(doc(db, 'periods', period.id), {
+      deadlineAt: deadlineTs,
+      updatedAt: serverTimestamp(),
+    });
+    return { ...period, deadlineAt: deadlineTs };
+  } catch {
+    return period;
   }
 }
 
@@ -1131,6 +1235,14 @@ export async function importMembersFromPreview(params: {
     }
   }
 
+  // Pindahkan riwayat login anggota yang kodenya berubah pada impor CSV ini.
+  if (raportMovePairs.length > 0) {
+    await moveLoginLogsForHashPairs(
+      periodId,
+      raportMovePairs.filter((p) => !failedIdSet.has(pendingMemberWrites.find((w) => w.old?.codeHash === p.oldHash)?.memberObj.id ?? ''))
+    );
+  }
+
   // Only delete removed members / old assignments when ALL member writes succeeded (safe resume).
   if (replaceExisting && runResult.failed.length === 0) {
     try {
@@ -1391,8 +1503,8 @@ export async function saveMember(params: {
 }): Promise<AdminMember> {
   const { periodId, member, allMembers, allAssignments, allResponses } = params;
   const rawNorm = normalizeCodeString(member.code);
-  if (!isValidLoginOrCsvCode(rawNorm)) {
-    throw new Error('Kode harus berformat XXXX-XXXX-XXXX (12 karakter) atau kode lama 5 digit.');
+  if (!isValidMemberCode(rawNorm)) {
+    throw new Error('Kode harus berformat XXXX-XXXX-XXXX (12 karakter).');
   }
   const cleanCode = formatCodeDisplay(rawNorm);
   const conflict = allMembers.find(
@@ -1540,6 +1652,10 @@ export async function saveMember(params: {
       raterListMemberIds: raterListIds,
       staleCodeHashesToDelete: staleHashes,
     });
+
+    if (existing && existing.codeHash !== codeHash) {
+      await moveLoginLogsForHashPairs(periodId, [{ oldHash: existing.codeHash, newHash: codeHash }]);
+    }
 
     if (!existing) {
       await updatePeriodCounts(periodId, nextMembers.length, allAssignments.length);
@@ -1727,6 +1843,12 @@ export async function regenerateAllMemberCodes(params: {
       raterListMemberIds: affectedIds,
       staleCodeHashesToDelete: staleHashes,
     });
+    const succeededHashPairs = plan
+      .filter((p) => !failedIdSet.has(p.memberId) && completedSet.has(p.memberId) && p.oldHash !== p.newHash)
+      .map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }));
+    if (succeededHashPairs.length > 0) {
+      await moveLoginLogsForHashPairs(periodId, succeededHashPairs);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/member_portals`);
   }
@@ -1742,134 +1864,88 @@ export async function regenerateAllMemberCodes(params: {
   };
 }
 
-export interface LegacyCodeMigrationItem {
-  memberId: string;
-  name: string;
-  email: string;
-  oldCode: string;
-  oldHash: string;
-  newCode: string;
-  newHash: string;
-}
-
-export interface LegacyCodeMigrationResult {
+export interface LegacyFiveDigitCleanupResult {
   nextMembers: AdminMember[];
-  migrated: LegacyCodeMigrationItem[];
+  upgradedMembers: Array<{ id: string; name: string; newCode: string }>;
   movedRaports: number;
+  deletedStaleDocs: number;
 }
 
 /**
- * Generates preview pairs for members still using legacy 5-digit codes.
- * Does NOT write anything to Firestore.
+ * Membersihkan sisa data kode lama 5 digit secara aman:
+ * - Tidak pernah menghapus anggota, jawaban, atau raport.
+ * - Jika masih ada anggota dengan kode 5 digit, buatkan kode XXXX-XXXX-XXXX baru,
+ *   pindahkan raport terbit & riwayat login, lalu laporkan namanya.
+ * - Menghapus dokumen hash yatim di member_portals/portal_progress/rater_lists yang tidak dimiliki anggota aktif.
  */
-export async function previewLegacyCodeMigration(
-  periodId: string,
-  allMembers: AdminMember[]
-): Promise<LegacyCodeMigrationItem[]> {
-  const legacyMembers = allMembers.filter((m) => isValidLegacyCode(m.code));
-  const usedCodes = new Set<string>(allMembers.map((m) => m.code));
-  const items: LegacyCodeMigrationItem[] = [];
-  for (const m of legacyMembers) {
-    const newCode = generateRandomAccessCode(usedCodes);
-    usedCodes.add(newCode);
-    const newHash = await hashMemberCode(periodId, newCode);
-    items.push({
-      memberId: m.id,
-      name: m.name,
-      email: m.email,
-      oldCode: m.code,
-      oldHash: m.codeHash,
-      newCode,
-      newHash,
-    });
-  }
-  return items;
-}
-
-/**
- * Executes an approved legacy 5-digit -> XXXX-XXXX-XXXX migration.
- * Moves published_raports to the new codeHash, deletes stale hash docs & email logs,
- * and preserves all assessment responses and assignments.
- */
-export async function executeLegacyCodeMigration(params: {
+export async function cleanupLegacyFiveDigitData(params: {
   periodId: string;
   allMembers: AdminMember[];
   allAssignments: Assignment[];
   allResponses: AssessmentResponse[];
-  plan: LegacyCodeMigrationItem[];
-}): Promise<LegacyCodeMigrationResult> {
-  const { periodId, allMembers, allAssignments, allResponses, plan } = params;
-  if (plan.length === 0) {
-    return { nextMembers: allMembers, migrated: [], movedRaports: 0 };
-  }
-
-  const planById = new Map(plan.map((item) => [item.memberId, item]));
-  const ops: Array<(batch: WriteBatch) => void> = [];
-  const affectedIds = new Set<string>();
-  const staleHashes: string[] = [];
-  const nextMembers: AdminMember[] = [];
+}): Promise<LegacyFiveDigitCleanupResult> {
+  const { periodId, allMembers, allAssignments, allResponses } = params;
+  const legacyRegex = /^[0-9]{5}$/;
+  const legacyMembers = allMembers.filter((m) => legacyRegex.test(normalizeCodeString(m.code)));
+  const upgradedMembers: Array<{ id: string; name: string; newCode: string }> = [];
   let movedRaports = 0;
+  let nextMembers = [...allMembers];
 
-  // Reuse shared B1 helper to move published_raports snapshots safely.
-  const { opsByOldHash, movedCount } = await buildMovePublishedRaportOps(
-    periodId,
-    plan.map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }))
-  );
-  movedRaports = movedCount;
-
-  for (const m of allMembers) {
-    const p = planById.get(m.id);
-    if (!p) {
-      nextMembers.push(m);
-      continue;
-    }
-    const mCat = getMemberCategory(m);
-    const mEventIds = mCat === 'staf' ? getMemberEventIds(m) : [];
-    const updated: AdminMember = {
-      ...m,
-      code: p.newCode,
-      codeHash: p.newHash,
-      kategori: mCat,
-      eventIds: mEventIds,
-    };
-    nextMembers.push(updated);
-    affectedIds.add(m.id);
-    staleHashes.push(p.oldHash);
-
-    const moveOp = opsByOldHash.get(p.oldHash);
-    if (moveOp) {
-      ops.push(moveOp);
+  if (legacyMembers.length > 0) {
+    const usedCodes = new Set<string>(allMembers.map((m) => m.code));
+    const pairs: Array<{ member: AdminMember; oldHash: string; newCode: string; newHash: string }> = [];
+    for (const m of legacyMembers) {
+      const newCode = generateRandomAccessCode(usedCodes);
+      usedCodes.add(newCode);
+      const newHash = await hashMemberCode(periodId, newCode);
+      pairs.push({ member: m, oldHash: m.codeHash, newCode, newHash });
+      upgradedMembers.push({ id: m.id, name: m.name, newCode });
     }
 
-    ops.push((batch) => {
-      batch.set(doc(db, 'periods', periodId, 'admin_members', m.id), {
-        id: m.id,
-        code: p.newCode,
-        codeHash: p.newHash,
-        name: m.name,
-        role: m.role,
-        department: m.department,
-        division: m.division,
-        email: m.email,
-        whatsapp: m.whatsapp ?? '',
-        kategori: mCat,
-        eventIds: mEventIds,
-        joinDate: m.joinDate ?? '',
-        active: m.active,
-        createdAt: m.createdAt ?? serverTimestamp(),
-        updatedAt: serverTimestamp(),
+    const { opsByOldHash, movedCount } = await buildMovePublishedRaportOps(
+      periodId,
+      pairs.map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }))
+    );
+    movedRaports = movedCount;
+
+    const ops: Array<(batch: WriteBatch) => void> = [];
+    const affectedIds = new Set<string>();
+    const staleHashes: string[] = [];
+    const pairById = new Map(pairs.map((p) => [p.member.id, p]));
+
+    nextMembers = allMembers.map((m) => {
+      const p = pairById.get(m.id);
+      if (!p) return m;
+      affectedIds.add(m.id);
+      staleHashes.push(p.oldHash);
+      const mCat = getMemberCategory(m);
+      const mEventIds = mCat === 'staf' ? getMemberEventIds(m) : [];
+      const moveOp = opsByOldHash.get(p.oldHash);
+      ops.push((batch) => {
+        batch.set(doc(db, 'periods', periodId, 'admin_members', m.id), {
+          id: m.id,
+          code: p.newCode,
+          codeHash: p.newHash,
+          name: m.name,
+          role: m.role,
+          department: m.department,
+          division: m.division,
+          email: m.email,
+          whatsapp: m.whatsapp ?? '',
+          kategori: mCat,
+          eventIds: mEventIds,
+          joinDate: m.joinDate ?? '',
+          active: m.active,
+          createdAt: m.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'periods', periodId, 'email_logs', m.id));
+        if (moveOp) moveOp(batch);
       });
-      batch.delete(doc(db, 'periods', periodId, 'email_logs', m.id));
+      return { ...m, code: p.newCode, codeHash: p.newHash, kategori: mCat, eventIds: mEventIds };
     });
-  }
 
-  try {
     await commitBatched(ops);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/admin_members`);
-  }
-
-  try {
     await syncAffectedPortalsForPeriod({
       periodId,
       members: nextMembers,
@@ -1880,11 +1956,188 @@ export async function executeLegacyCodeMigration(params: {
       raterListMemberIds: affectedIds,
       staleCodeHashesToDelete: staleHashes,
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/member_portals`);
+    await moveLoginLogsForHashPairs(
+      periodId,
+      pairs.map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }))
+    );
   }
 
-  return { nextMembers, migrated: plan, movedRaports };
+  // Hapus dokumen hash yatim (mis. bekas kode 5 digit yang sudah tidak dipakai anggota mana pun)
+  const validHashes = new Set(nextMembers.map((m) => m.codeHash));
+  const hashCols = ['member_portals', 'portal_progress', 'rater_lists'] as const;
+  const deleteOps: Array<(batch: WriteBatch) => void> = [];
+  for (const colName of hashCols) {
+    try {
+      const snap = await getDocs(query(collection(db, 'periods', periodId, colName), limit(2000)));
+      for (const d of snap.docs) {
+        if (!validHashes.has(d.id)) {
+          const ref = d.ref;
+          deleteOps.push((batch) => batch.delete(ref));
+        }
+      }
+    } catch {
+      // Lanjutkan
+    }
+  }
+  if (deleteOps.length > 0) {
+    await commitBatched(deleteOps);
+  }
+
+  return {
+    nextMembers,
+    upgradedMembers,
+    movedRaports,
+    deletedStaleDocs: deleteOps.length,
+  };
+}
+
+// ============================================================
+// RIWAYAT LOGIN ANGGOTA (HEMAT BACA, TANPA REALTIME LISTENER)
+// ============================================================
+
+export interface LoginLogsPageResult {
+  logs: LoginLog[];
+  lastCursor: QueryDocumentSnapshot | null;
+  hasMore: boolean;
+}
+
+export async function loadLoginLogsPage(params: {
+  periodId: string;
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot | null;
+}): Promise<LoginLogsPageResult> {
+  const { periodId, pageSize = 50, cursor = null } = params;
+  try {
+    const baseRef = collection(db, 'periods', periodId, 'login_logs');
+    const q = cursor
+      ? query(
+          baseRef,
+          orderBy('loggedInAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          startAfter(cursor),
+          limit(pageSize + 1)
+        )
+      : query(
+          baseRef,
+          orderBy('loggedInAt', 'desc'),
+          orderBy(documentId(), 'desc'),
+          limit(pageSize + 1)
+        );
+    const snap = await getDocs(q);
+    const docs = snap.docs;
+    const hasMore = docs.length > pageSize;
+    const slice = hasMore ? docs.slice(0, pageSize) : docs;
+    const logs: LoginLog[] = slice.map((d) => {
+      const data = d.data() as { codeHash?: string; loggedInAt?: LoginLog['loggedInAt'] };
+      return {
+        id: d.id,
+        codeHash: data.codeHash ?? '',
+        loggedInAt: data.loggedInAt,
+      };
+    });
+    return {
+      logs,
+      lastCursor: slice.length > 0 ? slice[slice.length - 1] : null,
+      hasMore,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `periods/${periodId}/login_logs`);
+  }
+}
+
+/** Membaca 1 dokumen login terbaru saja untuk kartu ringkasan Beranda. */
+export async function loadLatestLoginLog(periodId: string): Promise<LoginLog | null> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'periods', periodId, 'login_logs'), orderBy('loggedInAt', 'desc'), limit(1))
+    );
+    if (snap.empty) return null;
+    const d = snap.docs[0];
+    const data = d.data() as { codeHash?: string; loggedInAt?: LoginLog['loggedInAt'] };
+    return {
+      id: d.id,
+      codeHash: data.codeHash ?? '',
+      loggedInAt: data.loggedInAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Menghitung daftar anggota yang belum pernah login HANYA saat admin menekan tombol. */
+export async function computeNeverLoggedInMembers(
+  periodId: string,
+  members: AdminMember[]
+): Promise<AdminMember[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'periods', periodId, 'login_logs'), limit(5000)));
+    const seenHashes = new Set<string>();
+    for (const d of snap.docs) {
+      const data = d.data() as { codeHash?: string };
+      if (data.codeHash) seenHashes.add(data.codeHash);
+    }
+    return members.filter((m) => !seenHashes.has(m.codeHash));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `periods/${periodId}/login_logs`);
+  }
+}
+
+// ============================================================
+// STATISTIK KONFIRMASI HAPUS 4 LANGKAH
+// ============================================================
+
+export interface DeleteImpactStats {
+  periodCount: number;
+  memberCount: number;
+  responseCount: number;
+  publishedRaportCount: number;
+}
+
+export async function getDeletePeriodStats(periodId: string): Promise<DeleteImpactStats> {
+  const safeCount = async (sub: string) => {
+    try {
+      const snap = await getCountFromServer(collection(db, 'periods', periodId, sub));
+      return snap.data().count;
+    } catch {
+      return 0;
+    }
+  };
+  const [memberCount, responseCount, publishedRaportCount] = await Promise.all([
+    safeCount('admin_members'),
+    safeCount('responses'),
+    safeCount('published_raports'),
+  ]);
+  return {
+    periodCount: 1,
+    memberCount,
+    responseCount,
+    publishedRaportCount,
+  };
+}
+
+export async function getDeleteAllStats(): Promise<DeleteImpactStats> {
+  try {
+    const periodsSnap = await getDocs(query(collection(db, 'periods'), limit(200)));
+    let memberCount = 0;
+    let responseCount = 0;
+    let publishedRaportCount = 0;
+    await Promise.all(
+      periodsSnap.docs.map(async (pDoc) => {
+        const s = await getDeletePeriodStats(pDoc.id);
+        memberCount += s.memberCount;
+        responseCount += s.responseCount;
+        publishedRaportCount += s.publishedRaportCount;
+      })
+    );
+    return {
+      periodCount: periodsSnap.size,
+      memberCount,
+      responseCount,
+      publishedRaportCount,
+    };
+  } catch {
+    return { periodCount: 0, memberCount: 0, responseCount: 0, publishedRaportCount: 0 };
+  }
 }
 
 export async function saveEmailLog(params: {
@@ -1975,6 +2228,22 @@ export async function deleteSingleMember(params: {
       batch.delete(doc(db, 'periods', periodId, 'rating_status', asg.id));
     });
   }
+  try {
+    const loginSnap = await getDocs(
+      query(
+        collection(db, 'periods', periodId, 'login_logs'),
+        where('codeHash', '==', targetMember.codeHash),
+        limit(500)
+      )
+    );
+    for (const d of loginSnap.docs) {
+      const ref = d.ref;
+      ops.push((batch) => batch.delete(ref));
+    }
+  } catch {
+    // Tetap lanjut menghapus anggota meski query log gagal
+  }
+
   for (const resp of allResponses) {
     if (affectedIds.has(resp.assignmentId)) {
       ops.push((batch) => {
@@ -2034,6 +2303,7 @@ export async function resetAllPeriodData(periodId: string): Promise<void> {
     'published_raports',
     'events',
     'meetings',
+    'login_logs',
   ] as const;
 
   const ops: Array<(batch: WriteBatch) => void> = [];
@@ -2091,6 +2361,7 @@ export async function resetEverythingToZero(): Promise<void> {
     'published_raports',
     'events',
     'meetings',
+    'login_logs',
   ] as const;
 
   let periodsDocs: Awaited<ReturnType<typeof getDocs>>['docs'];
@@ -2465,16 +2736,25 @@ export async function fetchMemberRatersStatus(
 // ============================================================
 
 export async function seedSampleDataForPeriod(periodId: string): Promise<void> {
+  // Tolak pemuatan data contoh jika periode sudah berisi anggota agar tidak menimpa data asli.
+  const existingSnap = await getDocs(query(collection(db, 'periods', periodId, 'admin_members'), limit(1)));
+  if (!existingSnap.empty) {
+    throw new Error('Data contoh tidak dapat dimuat karena periode ini sudah memiliki anggota.');
+  }
+
   const members: AdminMember[] = [];
   const memberByName = new Map<string, AdminMember>();
   const ops: Array<(batch: WriteBatch) => void> = [];
+  const usedCodes = new Set<string>();
 
   for (const s of SAMPLE_MEMBERS) {
     const id = await makeMemberId(s.nama, s.email);
-    const codeHash = await hashMemberCode(periodId, s.kode);
+    const code = generateRandomAccessCode(usedCodes);
+    usedCodes.add(code);
+    const codeHash = await hashMemberCode(periodId, code);
     const m: AdminMember = {
       id,
-      code: s.kode,
+      code,
       codeHash,
       name: s.nama,
       role: s.jabatan,

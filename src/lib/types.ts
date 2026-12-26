@@ -22,6 +22,7 @@ export interface Period {
   name: string;
   isOpen: boolean;
   deadline: string;
+  deadlineAt?: Timestamp | null;
   questions: string[];
   questionItems?: QuestionItem[];
   scaleQuestionIds?: string[];
@@ -169,6 +170,12 @@ export interface MemberPortal {
 export interface PortalProgress {
   submittedIds: string[];
   updatedAt?: Timestamp;
+}
+
+export interface LoginLog {
+  id: string;
+  codeHash: string;
+  loggedInAt?: Timestamp;
 }
 
 export interface RaterListItem {

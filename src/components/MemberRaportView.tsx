@@ -430,10 +430,10 @@ export function MemberRaportView({
                                     <td className="py-2 px-3 text-[#0F2544]">
                                       <div>{item.meetingName}</div>
                                       {item.excludedReason === 'before_join' && (
-                                        <div className="text-[11px] text-[#64748B]">Sebelum bergabung</div>
+                                        <div className="text-[12px] text-[#64748B]">Sebelum bergabung</div>
                                       )}
                                       {item.excludedReason === 'excluded' && (
-                                        <div className="text-[11px] text-[#64748B]">Dikecualikan</div>
+                                        <div className="text-[12px] text-[#64748B]">Dikecualikan</div>
                                       )}
                                     </td>
                                     <td className="py-2 px-3 text-[#4A607A] whitespace-nowrap">

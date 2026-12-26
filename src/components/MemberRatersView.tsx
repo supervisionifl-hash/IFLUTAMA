@@ -17,6 +17,7 @@ import {
 import type { Period } from '../lib/types';
 import {
   buildMemberRaterWaMessage,
+  isPeriodClosedNow,
   isRaterReminderOnCooldown,
   isValidWhatsapp,
   normalizeWhatsapp,
@@ -276,8 +277,8 @@ export function MemberRatersView({
                     {t('raters_pending_heading')} ({pending.length})
                   </span>
                 </h2>
-                {!period.isOpen && (
-                  <span className="text-[14px] font-semibold text-[#334E68]">Periode ditutup</span>
+                {isPeriodClosedNow(period) && (
+                  <span className="text-[14px] font-semibold text-[#334E68]">Sudah ditutup</span>
                 )}
               </div>
 
@@ -317,7 +318,7 @@ export function MemberRatersView({
                           </p>
                         </div>
 
-                        {period.isOpen && (
+                        {!isPeriodClosedNow(period) && (
                           <div className="shrink-0">
                             {!hasValidWa ? (
                               <button

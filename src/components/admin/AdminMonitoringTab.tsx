@@ -1,5 +1,6 @@
 import { CheckCircle2, Clock, Mail, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { DEFAULT_PORTAL_URL } from '../../lib/constants';
 import {
   clearCachedGmailToken,
   connectGmailWithPopup,
@@ -228,7 +229,7 @@ export function AdminMonitoringTab({ data, onNotify }: AdminMonitoringTabProps) 
         deadline: period.deadline,
         remaining,
         total: row.total,
-        appUrl: window.location.origin,
+        appUrl: DEFAULT_PORTAL_URL,
         emailSettings,
       });
       markReminded(row.id);
@@ -290,7 +291,7 @@ export function AdminMonitoringTab({ data, onNotify }: AdminMonitoringTabProps) 
           deadline: period.deadline,
           remaining: row.total - row.done,
           total: row.total,
-          appUrl: window.location.origin,
+          appUrl: DEFAULT_PORTAL_URL,
           emailSettings,
         });
         markReminded(row.id);

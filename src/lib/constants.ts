@@ -17,6 +17,7 @@ const { startYear, no } = currentTermRaport();
 export const DEFAULT_PERIOD_NAME = periodNameFor(startYear, no);
 
 export const APP_TITLE = 'Portal Anggota IFL';
+export const DEFAULT_PORTAL_URL = 'https://supervifl.vercel.app';
 export const DEFAULT_SUBTITLE = DEFAULT_PERIOD_NAME;
 
 export const MEMBER_GREETING_TITLE = 'Halo, Leaders';
@@ -97,7 +98,6 @@ export const CODE_LENGTH = 12;
 export const CODE_REGEX =
   /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
 export const CODE_NORMALIZED_REGEX = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}$/;
-export const LEGACY_CODE_REGEX = /^[0-9]{5}$/;
 export const HASH_REGEX = /^[a-f0-9]{64}$/;
 export const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 

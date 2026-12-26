@@ -17,7 +17,7 @@ import {
 } from '../lib/constants';
 import { useCopy } from '../lib/CopyContext';
 import type { MemberPortal, Period, PortalAssignmentItem } from '../lib/types';
-import { formatDeadlineId, formatPercent, getInitials } from '../lib/utils';
+import { formatDeadlineId, formatPercent, getInitials, isPeriodClosedNow } from '../lib/utils';
 import { AnimatedNumber } from './AnimatedNumber';
 import { MemberPortalHeader, type MemberNavKey } from './MemberPortalHeader';
 
@@ -48,6 +48,7 @@ export function MemberDashboardView({
   const [instrumentOpen, setInstrumentOpen] = useState(true);
 
   const submittedSet = useMemo(() => new Set(submittedIds), [submittedIds]);
+  const periodClosed = isPeriodClosedNow(period);
   const totalCount = portal.assignments.length;
   const doneCount = useMemo(
     () => portal.assignments.filter((a) => submittedSet.has(a.assignmentId)).length,
@@ -112,7 +113,7 @@ export function MemberDashboardView({
               <p className="text-[13px] font-semibold text-[#5EEAD4]">
                 {period.name}
                 {period.deadline ? ` · Tenggat ${formatDeadlineId(period.deadline)}` : ''}
-                {!period.isOpen ? ' · Ditutup' : ''}
+                {periodClosed ? ' · Sudah ditutup' : ''}
               </p>
               <h1 className="mt-2 text-[28px] sm:text-[32px] font-bold tracking-tight leading-tight">
                 {t('home_greeting')}, {portal.evaluatorName}
@@ -122,7 +123,7 @@ export function MemberDashboardView({
               </p>
             </div>
 
-            {nextPending && period.isOpen && (
+            {nextPending && !periodClosed && (
               <button
                 type="button"
                 onClick={() => onSelectAssignment(nextPending)}
@@ -155,12 +156,15 @@ export function MemberDashboardView({
           </div>
         </section>
 
-        {!period.isOpen && (
+        {periodClosed && (
           <div className="rounded-[20px] bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] p-4 text-[15px] flex items-start gap-3">
             <Clock className="w-5 h-5 shrink-0 mt-0.5" />
             <p>
-              Periode penilaian sedang ditutup oleh Supervision &amp; Recruitment (HRD). Kamu tetap bisa melihat daftar teman, tapi
-              pengiriman nilai baru sedang nonaktif.
+              <strong>Sudah ditutup.</strong>{' '}
+              {!period.isOpen
+                ? 'Periode penilaian sedang ditutup oleh Supervision & Recruitment (HRD).'
+                : `Tenggat pengisian (${formatDeadlineId(period.deadline)} pukul 23.59 WIB) telah berakhir.`}{' '}
+              Kamu tetap bisa melihat daftar teman, tapi pengiriman nilai baru sudah dinonaktifkan.
             </p>
           </div>
         )}

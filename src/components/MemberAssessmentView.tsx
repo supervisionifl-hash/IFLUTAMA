@@ -20,8 +20,10 @@ import type {
 } from '../lib/types';
 import {
   deleteDraft,
+  formatDeadlineId,
   getInitials,
   getPeriodQuestionItems,
+  isPeriodClosedNow,
   loadDraft,
   saveDraft,
   validateComment,
@@ -56,6 +58,7 @@ export function MemberAssessmentView({
   onSubmitted,
 }: MemberAssessmentViewProps) {
   const { t } = useCopy();
+  const periodClosed = isPeriodClosedNow(period);
   const questionItems: QuestionItem[] = useMemo(() => getPeriodQuestionItems(period), [period]);
   const [answers, setAnswers] = useState<Record<string, number | string>>({});
   const [draftSavedAt, setDraftSavedAt] = useState<number | null>(null);
@@ -185,7 +188,7 @@ export function MemberAssessmentView({
 
   const handleSubmit = async (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (alreadySubmitted || !period.isOpen || submitting) return;
+    if (alreadySubmitted || periodClosed || submitting) return;
 
     const firstInvalid = questionItems.find((item) => getItemError(item) !== null);
     if (firstInvalid) {
@@ -301,10 +304,16 @@ export function MemberAssessmentView({
           </section>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-            {!period.isOpen && (
+            {periodClosed && (
               <div className="rounded-[20px] bg-[#FFFBEB] border border-[#FDE68A] text-[#78350F] p-4 text-[16px] flex items-start gap-3">
                 <Lock className="w-5 h-5 shrink-0 mt-0.5" />
-                <p>Periode penilaian sedang ditutup. Kamu belum bisa mengirim jawaban sekarang.</p>
+                <p>
+                  <strong>Sudah ditutup.</strong>{' '}
+                  {!period.isOpen
+                    ? 'Periode penilaian sedang ditutup.'
+                    : `Tenggat pengisian (${formatDeadlineId(period.deadline)} pukul 23.59 WIB) telah berakhir.`}{' '}
+                  Kamu belum bisa mengirim jawaban sekarang.
+                </p>
               </div>
             )}
 
@@ -443,7 +452,7 @@ export function MemberAssessmentView({
                               role="radio"
                               aria-checked={active}
                               aria-label={`${num} - ${SCALE_LABELS[num].full}`}
-                              disabled={!period.isOpen || submitting}
+                              disabled={periodClosed || submitting}
                               onClick={() => handleSelectScore(item.id, num)}
                               className={`min-h-[68px] sm:min-h-[76px] px-1.5 py-2.5 rounded-[16px] border flex flex-col items-center justify-center gap-1 cursor-pointer press-scale disabled:opacity-50 transition-colors ${
                                 active
@@ -470,7 +479,7 @@ export function MemberAssessmentView({
                         <textarea
                           rows={4}
                           maxLength={3000}
-                          disabled={!period.isOpen || submitting}
+                          disabled={periodClosed || submitting}
                           value={typeof val === 'string' ? val : ''}
                           onChange={(e) => handleChangeText(item.id, e.target.value)}
                           placeholder="Tulis ceritamu di sini..."
@@ -519,7 +528,7 @@ export function MemberAssessmentView({
 
               <button
                 type="submit"
-                disabled={!period.isOpen || submitting}
+                disabled={periodClosed || submitting}
                 className="ios-btn ios-btn-primary min-w-[220px]"
               >
                 <span>{submitting ? 'Mengirim...' : ctaLabel}</span>
@@ -545,7 +554,7 @@ export function MemberAssessmentView({
 
           <button
             type="button"
-            disabled={!period.isOpen || submitting}
+            disabled={periodClosed || submitting}
             onClick={() => handleSubmit()}
             className="ios-btn ios-btn-primary flex-1 px-4"
           >

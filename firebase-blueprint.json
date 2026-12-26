@@ -62,6 +62,11 @@
           "type": "string",
           "maxLength": 64
         },
+        "deadlineAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "Timestamp batas waktu pengisian akhir hari WIB (23:59:59+07:00). Null berarti tidak dikunci otomatis."
+        },
         "questions": {
           "type": "array",
           "description": "Daftar teks pertanyaan skala (dipertahankan untuk kompatibilitas, 0-40 item)."
@@ -109,7 +114,7 @@
     },
     "AdminMember": {
       "title": "AdminMember",
-      "description": "Data lengkap anggota termasuk email dan kode unik 5 digit. Hanya dapat dibaca dan diubah oleh Admin.",
+      "description": "Data lengkap anggota termasuk email dan kode unik XXXX-XXXX-XXXX. Hanya dapat dibaca dan diubah oleh Admin.",
       "type": "object",
       "properties": {
         "id": {
@@ -120,10 +125,10 @@
         },
         "code": {
           "type": "string",
-          "minLength": 5,
+          "minLength": 14,
           "maxLength": 14,
-          "pattern": "^([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}|[0-9]{5})$",
-          "description": "Kode akses 12 karakter acak berformat XXXX-XXXX-XXXX (atau kode lama 5 digit sebelum migrasi)."
+          "pattern": "^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$",
+          "description": "Kode akses 12 karakter acak berformat XXXX-XXXX-XXXX."
         },
         "codeHash": {
           "type": "string",
@@ -245,7 +250,7 @@
     },
     "MemberPortal": {
       "title": "MemberPortal",
-      "description": "Portal 1-baca untuk penilai berdasarkan hash SHA-256 kode 5 digit. Tidak berisi kode asli, email, nilai, atau komentar. Tidak boleh di-list oleh anggota.",
+      "description": "Portal 1-baca untuk penilai berdasarkan hash SHA-256 kode akses. Tidak berisi kode asli, email, nilai, atau komentar. Tidak boleh di-list oleh anggota.",
       "type": "object",
       "properties": {
         "evaluatorId": {
@@ -555,6 +560,24 @@
         }
       },
       "required": ["theme", "invitation", "raport", "reminder", "updatedAt"]
+    },
+    "LoginLog": {
+      "title": "LoginLog",
+      "description": "Riwayat login berhasil anggota per hari (UTC). ID dokumen: {codeHash}_{YYYY-MM-DD}. Tidak menyimpan kode akses. Create-only untuk anggota, baca/hapus khusus Admin.",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "loggedInAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["codeHash", "loggedInAt"]
     }
   },
   "firestore": {
@@ -580,7 +603,7 @@
     },
     "/periods/{periodId}/admin_members/{memberId}": {
       "schema": { "$ref": "#/entities/AdminMember" },
-      "description": "Data pribadi anggota dan kode akses 5 digit (khusus Admin)."
+      "description": "Data pribadi anggota dan kode akses XXXX-XXXX-XXXX (khusus Admin)."
     },
     "/periods/{periodId}/assignments/{assignmentId}": {
       "schema": { "$ref": "#/entities/Assignment" },
@@ -613,6 +636,10 @@
     "/periods/{periodId}/meetings/{meetingId}": {
       "schema": { "$ref": "#/entities/AttendanceMeeting" },
       "description": "Daftar pertemuan dan nilai Kehadiran & Keaktifan per peserta (khusus Admin)."
+    },
+    "/periods/{periodId}/login_logs/{logId}": {
+      "schema": { "$ref": "#/entities/LoginLog" },
+      "description": "Riwayat login berhasil anggota (maks 1 dokumen per anggota per hari UTC, tanpa kode akses)."
     }
   }
 }

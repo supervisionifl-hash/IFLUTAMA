@@ -74,13 +74,26 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isPeriodOpenNow(period) {
+      return period.isOpen == true
+        && (!('deadlineAt' in period) || period.deadlineAt == null || request.time <= period.deadlineAt);
+    }
+
+    function pad2(n) {
+      return n < 10 ? '0' + string(n) : string(n);
+    }
+
+    function utcDateStr(ts) {
+      return string(ts.year()) + '-' + pad2(ts.month()) + '-' + pad2(ts.day());
+    }
+
     function isValidPeriod(data) {
       return data.keys().hasAll([
           'id', 'name', 'isOpen', 'deadline', 'questions',
           'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'isOpen', 'deadline', 'questions', 'questionItems', 'scaleQuestionIds',
+          'id', 'name', 'isOpen', 'deadline', 'deadlineAt', 'questions', 'questionItems', 'scaleQuestionIds',
           'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt',
           'allowMemberSeeRaters', 'raterReminderTemplate'
         ])
@@ -88,6 +101,7 @@ service cloud.firestore {
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.isOpen is bool
         && data.deadline is string && data.deadline.size() <= 64
+        && (!('deadlineAt' in data) || data.deadlineAt == null || data.deadlineAt is timestamp)
         && data.questions is list && data.questions.size() <= 40
         && (!('questionItems' in data) || (data.questionItems is list && data.questionItems.size() >= 1 && data.questionItems.size() <= 40))
         && (!('scaleQuestionIds' in data) || (data.scaleQuestionIds is list && data.scaleQuestionIds.size() >= 1 && data.scaleQuestionIds.size() <= 40))
@@ -101,10 +115,8 @@ service cloud.firestore {
     }
 
     function isValidMemberCode(code) {
-      return code is string && (
-        code.matches('^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$')
-        || code.matches('^[0-9]{5}$')
-      );
+      return code is string
+        && code.matches('^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$');
     }
 
     function isValidAdminMember(data) {
@@ -355,7 +367,7 @@ service cloud.firestore {
       let period = get(/databases/$(database)/documents/periods/$(periodId)).data;
       let portal = get(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(data.codeHash)).data;
       let assignment = get(/databases/$(database)/documents/periods/$(periodId)/assignments/$(assignmentId)).data;
-      return period.isOpen == true
+      return isPeriodOpenNow(period)
         && portal.active == true
         && portal.evaluatorId == data.evaluatorId
         && (assignmentId in portal.allowedAssignmentIds)
@@ -377,7 +389,7 @@ service cloud.firestore {
     }
 
     function isValidMemberProgressAppend(periodId, codeHash) {
-      return get(/databases/$(database)/documents/periods/$(periodId)).data.isOpen == true
+      return isPeriodOpenNow(get(/databases/$(database)/documents/periods/$(periodId)).data)
         && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash))
         && incoming().diff(existing()).affectedKeys().hasOnly(['submittedIds', 'updatedAt'])
         && incoming().submittedIds.size() == existing().submittedIds.size() + 1
@@ -548,7 +560,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin();
 
-      // Private member records including emails & plaintext 5-digit codes (ADMIN ONLY)
+      // Private member records including emails & plaintext XXXX-XXXX-XXXX codes (ADMIN ONLY)
       match /admin_members/{memberId} {
         allow get, list: if isAdmin();
         allow create: if isAdmin()
@@ -584,7 +596,7 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
 
-      // Single-doc portal looked up by SHA-256 hash of 5-digit code (NO LIST for non-admin)
+      // Single-doc portal looked up by SHA-256 hash of XXXX-XXXX-XXXX code (NO LIST for non-admin)
       match /member_portals/{codeHash} {
         allow get: if isValidId(periodId) && isValidCodeHash(codeHash);
         allow list: if isAdmin();
@@ -653,7 +665,7 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
 
-      // Raport configuration (weights, grade thresholds, Drive links, OTP toggle) - ADMIN ONLY
+      // Raport configuration (weights, grade thresholds, Drive links) - ADMIN ONLY
       match /raport_config/{configId} {
         allow get, list: if isAdmin();
         allow create, update: if isAdmin() && isValidId(periodId) && configId == 'main';
@@ -752,7 +764,7 @@ service cloud.firestore {
           && incoming().completed == true
           && (
             isAdmin() || (
-              get(/databases/$(database)/documents/periods/$(periodId)).data.isOpen == true
+              isPeriodOpenNow(get(/databases/$(database)/documents/periods/$(periodId)).data)
               && !exists(/databases/$(database)/documents/periods/$(periodId)/responses/$(assignmentId))
               && existsAfter(/databases/$(database)/documents/periods/$(periodId)/responses/$(assignmentId))
             )
@@ -762,6 +774,21 @@ service cloud.firestore {
           && incoming().keys().hasOnly(['completed'])
           && incoming().completed == true;
         allow delete: if isAdmin();
+      }
+
+      // Member successful login logs (max 1 doc/member/UTC day, create-only for member, read/delete ADMIN ONLY)
+      match /login_logs/{logId} {
+        allow get, list, delete: if isAdmin();
+        allow create: if isAdmin() || (
+          isValidId(periodId)
+          && incoming().keys().hasAll(['codeHash', 'loggedInAt'])
+          && incoming().keys().hasOnly(['codeHash', 'loggedInAt'])
+          && isValidCodeHash(incoming().codeHash)
+          && incoming().loggedInAt == request.time
+          && logId == (incoming().codeHash + '_' + utcDateStr(request.time))
+          && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(incoming().codeHash))
+        );
+        allow update: if false;
       }
     }
   }

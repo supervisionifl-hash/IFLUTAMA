@@ -2,8 +2,7 @@ import { TermRaportPicker } from './TermRaportPicker';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
-  BarChart3,
-  CalendarClock,
+  CalendarCheck,
   ChevronRight,
   ClipboardList,
   FileBarChart2,
@@ -11,17 +10,23 @@ import {
   LayoutDashboard,
   LogOut,
   MoreHorizontal,
-  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Pin,
   Plus,
   RefreshCw,
   Settings,
-  Type,
+  Target,
   Users,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useState,
+  type FormEvent,
+} from 'react';
 import { DEFAULT_PERIOD_NAME } from '../../lib/constants';
 import { useCopy } from '../../lib/CopyContext';
 import { auth, signInAdminWithGoogle } from '../../lib/adminAuth';
@@ -33,6 +38,7 @@ import {
   loadAdminDashboardData,
   seedSampleDataForPeriod,
   setActivePeriodId,
+  syncLegacyPeriodDeadline,
 } from '../../lib/firestoreService';
 import type { AdminDashboardData, Period } from '../../lib/types';
 import { useAutoHideSidebar } from '../../lib/useAutoHideSidebar';
@@ -40,15 +46,36 @@ import { BrandLogo } from '../BrandLogo';
 import { Modal } from '../Modal';
 import { AppBootSkeleton, ContentCardSkeleton } from '../Skeleton';
 import { FloatingBottomTabBar, type SlidingTabItem } from '../SlidingTabBar';
-import { AdminAppearanceTab } from './AdminAppearanceTab';
-import { AdminCopyTab } from './AdminCopyTab';
-import { AdminDataTab } from './AdminDataTab';
 import { AdminLoginView } from './AdminLoginView';
-import { AdminMonitoringTab } from './AdminMonitoringTab';
-import { AdminOverviewTab } from './AdminOverviewTab';
-import { AdminRaportTab } from './AdminRaportTab';
-import { AdminResultsTab } from './AdminResultsTab';
-import { AdminSettingsTab } from './AdminSettingsTab';
+import type { OverviewQuickTarget } from './AdminOverviewTab';
+
+const AdminAppearanceTab = lazy(() =>
+  import('./AdminAppearanceTab').then((m) => ({ default: m.AdminAppearanceTab }))
+);
+const AdminCopyTab = lazy(() =>
+  import('./AdminCopyTab').then((m) => ({ default: m.AdminCopyTab }))
+);
+const AdminDataTab = lazy(() =>
+  import('./AdminDataTab').then((m) => ({ default: m.AdminDataTab }))
+);
+const AdminLoginLogsTab = lazy(() =>
+  import('./AdminLoginLogsTab').then((m) => ({ default: m.AdminLoginLogsTab }))
+);
+const AdminMonitoringTab = lazy(() =>
+  import('./AdminMonitoringTab').then((m) => ({ default: m.AdminMonitoringTab }))
+);
+const AdminOverviewTab = lazy(() =>
+  import('./AdminOverviewTab').then((m) => ({ default: m.AdminOverviewTab }))
+);
+const AdminRaportTab = lazy(() =>
+  import('./AdminRaportTab').then((m) => ({ default: m.AdminRaportTab }))
+);
+const AdminResultsTab = lazy(() =>
+  import('./AdminResultsTab').then((m) => ({ default: m.AdminResultsTab }))
+);
+const AdminSettingsTab = lazy(() =>
+  import('./AdminSettingsTab').then((m) => ({ default: m.AdminSettingsTab }))
+);
 
 interface AdminPortalProps {
   onBackHome: () => void;
@@ -58,38 +85,33 @@ interface AdminPortalProps {
 type AdminTab =
   | 'overview'
   | 'members'
-  | 'assignments'
-  | 'periods'
-  | 'monitoring'
-  | 'results'
+  | 'attendance'
+  | 'kpi'
+  | 'peer'
   | 'raport'
-  | 'appearance'
-  | 'copy'
   | 'settings';
-type MobileNavKey = 'overview' | 'members' | 'monitoring' | 'more';
+
+type MembersSubTab = 'data' | 'codes' | 'login_logs';
+type PeerSubTab = 'assignments' | 'questions' | 'status' | 'monitoring' | 'results' | 'raters';
+type SettingsSubTab = 'period' | 'admin' | 'email_template' | 'identity' | 'appearance' | 'danger';
+type MobileNavKey = 'overview' | 'members' | 'raport' | 'more';
 
 const NAV_ITEMS: Array<{
   key: AdminTab;
   label: string;
   description: string;
-  group: 'Utama' | 'Kelola' | 'Pantau' | 'Pengaturan';
   icon: typeof LayoutDashboard;
 }> = [
-  { key: 'overview', label: 'Beranda', description: 'Ringkasan periode & tenggat', group: 'Utama', icon: LayoutDashboard },
-  { key: 'members', label: 'Anggota', description: 'Daftar anggota, WA, & impor CSV', group: 'Kelola', icon: Users },
-  { key: 'assignments', label: 'Pembagian', description: 'Siapa menilai siapa', group: 'Kelola', icon: ClipboardList },
-  { key: 'periods', label: 'Periode', description: 'Tenggat, status, & pertanyaan', group: 'Kelola', icon: CalendarClock },
-  { key: 'monitoring', label: 'Progres', description: 'Pantau siapa yang belum mengisi', group: 'Pantau', icon: BarChart3 },
-  { key: 'results', label: 'Nilai', description: 'Skor & komentar dari penilai', group: 'Pantau', icon: BarChart3 },
-  { key: 'raport', label: 'Raport', description: 'Hitung nilai, terbit, & PDF', group: 'Pantau', icon: FileBarChart2 },
-  { key: 'appearance', label: 'Tampilan', description: 'Efek kaca, foto latar, & PDF', group: 'Pengaturan', icon: Palette },
-  { key: 'copy', label: 'Teks & Identitas', description: 'Nama, logo, semua teks & PDF', group: 'Pengaturan', icon: Type },
-  { key: 'settings', label: 'Aturan Nilai', description: 'Email, kode, admin, & Penilaiku', group: 'Pengaturan', icon: Settings },
+  { key: 'overview', label: 'Beranda', description: 'Ringkasan 6 indikator utama HRD', icon: LayoutDashboard },
+  { key: 'members', label: 'Anggota', description: 'Data, kode akses, & riwayat login', icon: Users },
+  { key: 'attendance', label: 'Kehadiran & Keaktifan', description: 'Program/Event, pertemuan, & impor', icon: CalendarCheck },
+  { key: 'kpi', label: 'KPI', description: 'Impor CSV & rekap bulanan', icon: Target },
+  { key: 'peer', label: 'Peer Assessment', description: 'Penilai, pertanyaan, tenggat, progres, & nilai', icon: ClipboardList },
+  { key: 'raport', label: 'Raport', description: 'Rekap, terbit, bobot, lampiran, & email', icon: FileBarChart2 },
+  { key: 'settings', label: 'Pengaturan', description: 'Periode, admin HRD, template, tampilan, & hapus', icon: Settings },
 ];
 
-const NAV_GROUPS = ['Utama', 'Kelola', 'Pantau', 'Pengaturan'] as const;
-
-const MORE_KEYS: AdminTab[] = ['assignments', 'periods', 'results', 'raport', 'appearance', 'copy', 'settings'];
+const MORE_KEYS: AdminTab[] = ['attendance', 'kpi', 'peer', 'settings'];
 
 export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
   const { t } = useCopy();
@@ -101,7 +123,11 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
   const [authLoading, setAuthLoading] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('overview');
+  const [membersSub, setMembersSub] = useState<MembersSubTab>('data');
+  const [peerSub, setPeerSub] = useState<PeerSubTab>('assignments');
+  const [settingsSub, setSettingsSub] = useState<SettingsSubTab>('period');
   const [moreOpen, setMoreOpen] = useState(false);
+
   const [periods, setPeriods] = useState<Period[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<AdminDashboardData | null>(null);
@@ -149,6 +175,26 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
       setSelectedPeriodId(nextId);
       const loaded = await loadAdminDashboardData(nextId);
       setDashboardData(loaded);
+
+      // Backfill deadlineAt WIB timestamp for legacy periods that only have string deadline
+      syncLegacyPeriodDeadline(loaded.period)
+        .then((syncedPeriod) => {
+          if (syncedPeriod !== loaded.period) {
+            setDashboardData((prev) =>
+              prev && prev.period.id === loaded.period.id
+                ? { ...prev, period: syncedPeriod }
+                : prev
+            );
+            setPeriods((prevList) =>
+              prevList.map((p) =>
+                p.id === loaded.period.id ? syncedPeriod : p
+              )
+            );
+          }
+        })
+        .catch(() => {
+          // Non-fatal: admin can re-save deadline manually if needed
+        });
     } catch (err) {
       setDataError(formatReadableError(err));
     } finally {
@@ -218,7 +264,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
     try {
       await seedSampleDataForPeriod(selectedPeriodId);
       await refreshPeriod(selectedPeriodId);
-      onNotify('success', 'Data contoh (6 anggota termasuk kode 00101) berhasil dimuat.');
+      onNotify('success', 'Data contoh (6 anggota dengan kode acak XXXX-XXXX-XXXX) berhasil dimuat.');
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
@@ -280,7 +326,13 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
   };
 
   const selectTab = (next: AdminTab) => {
-    if (periods.length === 0 && next !== 'overview' && next !== 'appearance' && next !== 'copy') return;
+    if (
+      periods.length === 0 &&
+      next !== 'overview' &&
+      !(next === 'settings' && (settingsSub === 'appearance' || settingsSub === 'identity'))
+    ) {
+      return;
+    }
     setTab(next);
     setMoreOpen(false);
     if (!sidebar.isPinned) {
@@ -289,14 +341,40 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
+  const handleOverviewNavigate = (target: OverviewQuickTarget) => {
+    if (target === 'members') {
+      setMembersSub('data');
+      selectTab('members');
+    } else if (target === 'login_logs') {
+      setMembersSub('login_logs');
+      selectTab('members');
+    } else if (target === 'attendance') {
+      selectTab('attendance');
+    } else if (target === 'kpi') {
+      selectTab('kpi');
+    } else if (target === 'peer_monitoring') {
+      setPeerSub('monitoring');
+      selectTab('peer');
+    } else if (target === 'raport') {
+      selectTab('raport');
+    }
+  };
+
   const mobileItems: Array<SlidingTabItem<MobileNavKey>> = [
     { key: 'overview', label: 'Beranda', icon: LayoutDashboard },
-    { key: 'members', label: 'Kelola', icon: Users },
-    { key: 'monitoring', label: 'Pantau', icon: BarChart3 },
+    { key: 'members', label: 'Anggota', icon: Users },
+    { key: 'raport', label: 'Raport', icon: FileBarChart2 },
     { key: 'more', label: 'Lainnya', icon: MoreHorizontal },
   ];
 
-  const activeMobileKey: MobileNavKey = MORE_KEYS.includes(tab) || moreOpen ? 'more' : tab === 'members' ? 'members' : tab === 'monitoring' ? 'monitoring' : 'overview';
+  const activeMobileKey: MobileNavKey =
+    MORE_KEYS.includes(tab) || moreOpen
+      ? 'more'
+      : tab === 'members'
+        ? 'members'
+        : tab === 'raport'
+          ? 'raport'
+          : 'overview';
 
   if (!authReady) {
     return <AppBootSkeleton />;
@@ -333,6 +411,12 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
       ? 'Mulai dari Awal'
       : NAV_ITEMS.find((i) => i.key === tab)?.label ?? 'Beranda';
 
+  const tabFallback = (
+    <div className="space-y-4">
+      <ContentCardSkeleton rows={3} />
+    </div>
+  );
+
   return (
     <div className="min-h-dvh flex flex-col lg:flex-row">
       {/* Desktop Left-Edge Hover Sensor (only when sidebar is unpinned) */}
@@ -347,7 +431,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
             type="button"
             onMouseEnter={sidebar.handleEdgeEnter}
             onClick={sidebar.openTemporarily}
-            aria-label="Tampilkan menu Supervision & Recruitment (HRD)"
+            aria-label="Tampilkan menu Portal HRD"
             title="Arahkan kursor atau klik untuk membuka menu"
             className={`sidebar-edge-handle hidden lg:flex fixed left-0 z-40 w-5 h-20 rounded-r-full items-center justify-center text-[#0F2544] cursor-pointer ${
               sidebar.isHovered ? 'opacity-0 pointer-events-none' : 'opacity-90'
@@ -358,7 +442,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
         </>
       )}
 
-      {/* Desktop Liquid Glass Sidebar (Pinned by default, floating auto-hide when unpinned) */}
+      {/* Desktop Liquid Glass Sidebar (7 Portal HRD Items) */}
       <aside
         onMouseEnter={sidebar.handleSidebarEnter}
         onMouseLeave={sidebar.handleSidebarLeave}
@@ -379,7 +463,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
               <span className="block text-[15px] font-bold text-[#0F2544] tracking-tight truncate">
                 {t('app_title')}
               </span>
-              <span className="block text-[13px] text-[#334E68]">{t('admin_subtitle')}</span>
+              <span className="block text-[13px] text-[#334E68]">Portal HRD</span>
             </div>
           </div>
 
@@ -406,46 +490,28 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
           </button>
         </div>
 
-        <nav className="flex-1 p-3.5 space-y-5 overflow-y-auto" aria-label="Menu Supervision & Recruitment (HRD)">
-          {NAV_GROUPS.map((group) => {
-            const groupLabel =
-              group === 'Utama'
-                ? t('admin_group_main')
-                : group === 'Kelola'
-                  ? t('admin_group_manage')
-                  : group === 'Pantau'
-                    ? t('admin_group_monitor')
-                    : t('admin_group_settings');
+        <nav className="flex-1 p-3.5 space-y-1.5 overflow-y-auto" aria-label="Menu Portal HRD">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            const disabled = periods.length === 0 && item.key !== 'overview';
             return (
-            <div key={group} className="space-y-1">
-              <p className="px-3 text-[13px] font-semibold text-[#334E68]">
-                {groupLabel}
-              </p>
-              {NAV_ITEMS.filter((i) => i.group === group).map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.key;
-                const disabled =
-                  periods.length === 0 && item.key !== 'overview' && item.key !== 'appearance' && item.key !== 'copy';
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => selectTab(item.key)}
-                    className={`w-full min-h-[46px] px-3.5 rounded-full text-[15px] flex items-center gap-3 press-scale transition-all duration-200 ${
-                      active
-                        ? 'bg-[#0F2544] text-white font-semibold shadow-sm cursor-pointer'
-                        : disabled
-                          ? 'text-[#334E68]/50 cursor-not-allowed'
-                          : 'text-[#0F2544] font-medium hover:bg-[#0F2544]/[0.08] hover:translate-x-0.5 cursor-pointer'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+              <button
+                key={item.key}
+                type="button"
+                disabled={disabled}
+                onClick={() => selectTab(item.key)}
+                className={`w-full min-h-[48px] px-3.5 rounded-full text-[15px] flex items-center gap-3 press-scale transition-all duration-200 ${
+                  active
+                    ? 'bg-[#0F2544] text-white font-semibold shadow-sm cursor-pointer'
+                    : disabled
+                      ? 'text-[#334E68]/50 cursor-not-allowed'
+                      : 'text-[#0F2544] font-medium hover:bg-[#0F2544]/[0.08] hover:translate-x-0.5 cursor-pointer'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
             );
           })}
         </nav>
@@ -545,16 +611,6 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
               <ContentCardSkeleton rows={2} />
               <ContentCardSkeleton rows={3} />
             </div>
-          ) : tab === 'appearance' ? (
-            <AdminAppearanceTab
-              periodName={dashboardData?.period.name ?? DEFAULT_PERIOD_NAME}
-              onNotify={onNotify}
-            />
-          ) : tab === 'copy' ? (
-            <AdminCopyTab
-              periodName={dashboardData?.period.name ?? DEFAULT_PERIOD_NAME}
-              onNotify={onNotify}
-            />
           ) : periods.length === 0 ? (
             <section className="max-w-xl mx-auto ios-card p-7 sm:p-9 space-y-5 animate-card-enter">
               <div className="w-14 h-14 rounded-[18px] bg-[#E8EEF6] text-[#0F2544] flex items-center justify-center">
@@ -586,7 +642,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                 </div>
                 <div>
                   <label htmlFor="first-period-deadline" className="block text-[14px] font-semibold text-[#334E68] mb-2">
-                    Tenggat waktu (opsional)
+                    Tenggat waktu (opsional, 23.59 WIB)
                   </label>
                   <input
                     id="first-period-deadline"
@@ -607,7 +663,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
               </form>
             </section>
           ) : dashboardData ? (
-            <>
+            <Suspense fallback={tabFallback}>
               {periods.length > 1 && (
                 <div className="mb-4 flex items-center justify-end">
                   <button
@@ -620,70 +676,333 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                 </div>
               )}
 
+              {/* 1. Beranda */}
               {tab === 'overview' && (
                 <AdminOverviewTab
                   data={dashboardData}
                   seeding={seeding}
                   onSeedSample={handleSeedSample}
-                  onGoToData={() => selectTab('members')}
+                  onGoToData={() => {
+                    setMembersSub('data');
+                    selectTab('members');
+                  }}
+                  onNavigate={handleOverviewNavigate}
                   onRefresh={() => refreshPeriod(dashboardData.period.id)}
                   onPatchData={patchDashboardData}
                   onNotify={onNotify}
                 />
               )}
-              {tab === 'monitoring' && (
-                <AdminMonitoringTab data={dashboardData} onNotify={onNotify} />
+
+              {/* 2. Anggota */}
+              {tab === 'members' && (
+                <div className="space-y-5">
+                  <div>
+                    <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Anggota</h2>
+                    <p className="mt-1 text-[16px] text-[#4A5D75]">
+                      Kelola data anggota, kode akses &amp; undangan email, serta riwayat login harian.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Menu Anggota">
+                    {(
+                      [
+                        { key: 'data', label: 'Data Anggota' },
+                        { key: 'codes', label: 'Kode Akses & Undangan' },
+                        { key: 'login_logs', label: 'Riwayat Login' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={membersSub === s.key}
+                        onClick={() => setMembersSub(s.key)}
+                        className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
+                          membersSub === s.key
+                            ? 'bg-[#0F2544] text-white shadow-sm'
+                            : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {membersSub === 'data' && (
+                    <AdminDataTab
+                      data={dashboardData}
+                      mode="members_only"
+                      initialSubTab="members"
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {membersSub === 'codes' && (
+                    <AdminSettingsTab
+                      data={dashboardData}
+                      currentAdminEmail={user.email ?? ''}
+                      totalPeriodsCount={periods.length}
+                      initialGroup="email"
+                      hideGroupBar
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onSwitchPeriod={handleSwitchPeriod}
+                      onResetAllDone={handleResetAllDone}
+                      onPeriodDeleted={handlePeriodDeleted}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {membersSub === 'login_logs' && (
+                    <AdminLoginLogsTab
+                      periodId={dashboardData.period.id}
+                      periodName={dashboardData.period.name}
+                      members={dashboardData.members}
+                      onNotify={onNotify}
+                    />
+                  )}
+                </div>
               )}
-              {tab === 'results' && (
-                <AdminResultsTab
+
+              {/* 3. Kehadiran & Keaktifan */}
+              {tab === 'attendance' && (
+                <AdminRaportTab
                   data={dashboardData}
-                  onRefresh={() => refreshPeriod(dashboardData.period.id)}
-                  onPatchData={patchDashboardData}
+                  currentAdminEmail={user.email ?? ''}
+                  sectionMode="attendance"
                   onNotify={onNotify}
                 />
               )}
+
+              {/* 4. KPI */}
+              {tab === 'kpi' && (
+                <AdminRaportTab
+                  data={dashboardData}
+                  currentAdminEmail={user.email ?? ''}
+                  sectionMode="kpi"
+                  onNotify={onNotify}
+                />
+              )}
+
+              {/* 5. Peer Assessment */}
+              {tab === 'peer' && (
+                <div className="space-y-5">
+                  <div>
+                    <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Peer Assessment</h2>
+                    <p className="mt-1 text-[16px] text-[#4A5D75]">
+                      Atur pembagian penilai, pertanyaan, status &amp; tenggat, pantau progres, lihat nilai &amp; komentar, serta pengaturan Penilaiku.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Menu Peer Assessment">
+                    {(
+                      [
+                        { key: 'assignments', label: 'Pembagian Penilai' },
+                        { key: 'questions', label: 'Pertanyaan' },
+                        { key: 'status', label: 'Status & Tenggat' },
+                        { key: 'monitoring', label: 'Progres & Pengingat' },
+                        { key: 'results', label: 'Nilai & Komentar' },
+                        { key: 'raters', label: 'Pengaturan Penilaiku' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={peerSub === s.key}
+                        onClick={() => setPeerSub(s.key)}
+                        className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
+                          peerSub === s.key
+                            ? 'bg-[#0F2544] text-white shadow-sm'
+                            : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {peerSub === 'assignments' && (
+                    <AdminDataTab
+                      data={dashboardData}
+                      mode="assignments_only"
+                      initialSubTab="assignments"
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {peerSub === 'questions' && (
+                    <AdminSettingsTab
+                      data={dashboardData}
+                      currentAdminEmail={user.email ?? ''}
+                      totalPeriodsCount={periods.length}
+                      initialGroup="peer_questions"
+                      hideGroupBar
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onSwitchPeriod={handleSwitchPeriod}
+                      onResetAllDone={handleResetAllDone}
+                      onPeriodDeleted={handlePeriodDeleted}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {peerSub === 'status' && (
+                    <AdminSettingsTab
+                      data={dashboardData}
+                      currentAdminEmail={user.email ?? ''}
+                      totalPeriodsCount={periods.length}
+                      initialGroup="peer_status"
+                      hideGroupBar
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onSwitchPeriod={handleSwitchPeriod}
+                      onResetAllDone={handleResetAllDone}
+                      onPeriodDeleted={handlePeriodDeleted}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {peerSub === 'monitoring' && (
+                    <AdminMonitoringTab data={dashboardData} onNotify={onNotify} />
+                  )}
+                  {peerSub === 'results' && (
+                    <AdminResultsTab
+                      data={dashboardData}
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onNotify={onNotify}
+                    />
+                  )}
+                  {peerSub === 'raters' && (
+                    <AdminSettingsTab
+                      data={dashboardData}
+                      currentAdminEmail={user.email ?? ''}
+                      totalPeriodsCount={periods.length}
+                      initialGroup="peer_raters"
+                      hideGroupBar
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onSwitchPeriod={handleSwitchPeriod}
+                      onResetAllDone={handleResetAllDone}
+                      onPeriodDeleted={handlePeriodDeleted}
+                      onNotify={onNotify}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* 6. Raport */}
               {tab === 'raport' && (
                 <AdminRaportTab
                   data={dashboardData}
                   currentAdminEmail={user.email ?? ''}
+                  sectionMode="raport"
                   onNotify={onNotify}
                 />
               )}
-              {(tab === 'members' || tab === 'assignments') && (
-                <AdminDataTab
-                  data={dashboardData}
-                  initialSubTab={tab === 'assignments' ? 'assignments' : 'members'}
-                  onRefresh={() => refreshPeriod(dashboardData.period.id)}
-                  onPatchData={patchDashboardData}
-                  onResetAllDone={handleResetAllDone}
-                  onNotify={onNotify}
-                />
+
+              {/* 7. Pengaturan */}
+              {tab === 'settings' && (
+                <div className="space-y-5">
+                  <div>
+                    <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Pengaturan</h2>
+                    <p className="mt-1 text-[16px] text-[#4A5D75]">
+                      Kelola periode, admin HRD, template email, teks &amp; logo, tampilan, dan penghapusan data berisiko tinggi.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Menu Pengaturan">
+                    {(
+                      [
+                        { key: 'period', label: 'Periode' },
+                        { key: 'admin', label: 'Admin HRD' },
+                        { key: 'email_template', label: 'Template Email' },
+                        { key: 'identity', label: 'Teks & Identitas' },
+                        { key: 'appearance', label: 'Tampilan' },
+                        { key: 'danger', label: 'Zona Berbahaya' },
+                      ] as const
+                    ).map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={settingsSub === s.key}
+                        onClick={() => setSettingsSub(s.key)}
+                        className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
+                          settingsSub === s.key
+                            ? s.key === 'danger'
+                              ? 'bg-[#B91C1C] text-white shadow-sm'
+                              : 'bg-[#0F2544] text-white shadow-sm'
+                            : s.key === 'danger'
+                              ? 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] hover:bg-[#FEE2E2]'
+                              : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {(settingsSub === 'period' ||
+                    settingsSub === 'admin' ||
+                    settingsSub === 'email_template' ||
+                    settingsSub === 'danger') && (
+                    <AdminSettingsTab
+                      data={dashboardData}
+                      currentAdminEmail={user.email ?? ''}
+                      totalPeriodsCount={periods.length}
+                      initialGroup={settingsSub}
+                      hideGroupBar
+                      onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                      onPatchData={patchDashboardData}
+                      onSwitchPeriod={handleSwitchPeriod}
+                      onResetAllDone={handleResetAllDone}
+                      onPeriodDeleted={handlePeriodDeleted}
+                      onNotify={onNotify}
+                    />
+                  )}
+
+                  {settingsSub === 'identity' && (
+                    <div className="space-y-6">
+                      <AdminSettingsTab
+                        data={dashboardData}
+                        currentAdminEmail={user.email ?? ''}
+                        totalPeriodsCount={periods.length}
+                        initialGroup="logo"
+                        hideGroupBar
+                        onRefresh={() => refreshPeriod(dashboardData.period.id)}
+                        onPatchData={patchDashboardData}
+                        onSwitchPeriod={handleSwitchPeriod}
+                        onResetAllDone={handleResetAllDone}
+                        onPeriodDeleted={handlePeriodDeleted}
+                        onNotify={onNotify}
+                      />
+                      <AdminCopyTab
+                        periodName={dashboardData.period.name}
+                        onNotify={onNotify}
+                      />
+                    </div>
+                  )}
+
+                  {settingsSub === 'appearance' && (
+                    <AdminAppearanceTab
+                      periodName={dashboardData.period.name}
+                      onNotify={onNotify}
+                    />
+                  )}
+                </div>
               )}
-              {(tab === 'periods' || tab === 'settings') && (
-                <AdminSettingsTab
-                  data={dashboardData}
-                  currentAdminEmail={user.email ?? ''}
-                  totalPeriodsCount={periods.length}
-                  initialGroup={tab === 'periods' ? 'period' : 'all'}
-                  onRefresh={() => refreshPeriod(dashboardData.period.id)}
-                  onPatchData={patchDashboardData}
-                  onSwitchPeriod={handleSwitchPeriod}
-                  onResetAllDone={handleResetAllDone}
-                  onPeriodDeleted={handlePeriodDeleted}
-                  onNotify={onNotify}
-                />
-              )}
-            </>
+            </Suspense>
           ) : null}
         </main>
       </div>
 
-      {/* Mobile Floating Bottom Tab Bar */}
+      {/* Mobile Floating Bottom Tab Bar: Beranda, Anggota, Raport, Lainnya */}
       {periods.length > 0 && (
         <FloatingBottomTabBar
           items={mobileItems}
           active={activeMobileKey}
-          ariaLabel="Navigasi Supervision & Recruitment (HRD)"
+          ariaLabel="Navigasi Portal HRD"
           onSelect={(key) => {
             if (key === 'more') {
               setMoreOpen(true);

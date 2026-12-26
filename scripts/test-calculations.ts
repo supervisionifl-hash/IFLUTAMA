@@ -8,6 +8,18 @@ import {
   computeRaportForMember,
   DEFAULT_RAPORT_CONFIG,
 } from '../src/lib/raportUtils';
+import { parseCopyCodeHash } from '../src/components/CopyCodeDialog';
+import { buildCopyUrl } from '../src/lib/emailTemplate';
+import {
+  buildLoginLogDocId,
+  deadlineDateToWibDate,
+  escapeCsvCell,
+  isPeriodClosedNow,
+  isValidMemberCode,
+  parseCsvMatrix,
+  unescapeCsvFormulaPrefix,
+  utcDateKey,
+} from '../src/lib/utils';
 import type {
   AdminMember,
   AttendanceEvent,
@@ -440,9 +452,97 @@ function testC4MissingComponentMode() {
   console.log('✓ C4 missingComponentMode (divide_filled vs divide_3, bobot sama & kustom, serta semua kosong)');
 }
 
+function testCopyCodeUrlAndValidation() {
+  const sampleCode = '7K3M-9P2X-4W8Q';
+  const url = buildCopyUrl('https://portal.ifl.org/', sampleCode);
+  const hash = url.slice(url.indexOf('#'));
+  assert.equal(parseCopyCodeHash(hash), sampleCode);
+
+  // Tolerant lowercase/spaces/no hyphens
+  assert.equal(parseCopyCodeHash('#salin=7k3m%209p2x4w8q'), sampleCode);
+
+  // Reject 5-digit legacy codes
+  assert.equal(parseCopyCodeHash('#salin=00101'), '');
+  assert.equal(parseCopyCodeHash('#salin=12345'), '');
+  assert.equal(isValidMemberCode('00101'), false);
+  assert.equal(isValidMemberCode('12345'), false);
+  assert.equal(isValidMemberCode(sampleCode), true);
+  assert.equal(isValidMemberCode('7k3m9p2x4w8q'), true);
+  console.log('✓ CopyCodeDialog + buildCopyUrl round-trip & penolakan kode 5 digit');
+}
+
+function testDeadlineWibLock() {
+  assert.equal(deadlineDateToWibDate(''), null);
+  const d = deadlineDateToWibDate('2026-12-31');
+  assert.ok(d instanceof Date);
+  // 2026-12-31T23:59:59+07:00 == 2026-12-31T16:59:59Z
+  assert.equal(d.toISOString(), '2026-12-31T16:59:59.000Z');
+
+  assert.equal(
+    isPeriodClosedNow({ isOpen: true, deadline: '' }, Date.UTC(2026, 5, 1)),
+    false
+  );
+  assert.equal(
+    isPeriodClosedNow({ isOpen: false, deadline: '' }, Date.UTC(2026, 5, 1)),
+    true
+  );
+  assert.equal(
+    isPeriodClosedNow(
+      { isOpen: true, deadline: '2026-12-31' },
+      Date.parse('2026-12-31T16:59:58.000Z')
+    ),
+    false
+  );
+  assert.equal(
+    isPeriodClosedNow(
+      { isOpen: true, deadline: '2026-12-31' },
+      Date.parse('2026-12-31T17:00:00.000Z')
+    ),
+    true
+  );
+  console.log('✓ Tenggat otomatis WIB (23:59:59+07:00) & status Sudah ditutup');
+}
+
+function testCsvFormulaNeutralization() {
+  assert.equal(escapeCsvCell('=SUM(A1:A2)'), "'=SUM(A1:A2)");
+  assert.equal(escapeCsvCell('@cmd'), "'@cmd");
+  assert.equal(escapeCsvCell('\tfoo'), "'\tfoo");
+  assert.equal(escapeCsvCell('+FORMULA()'), "'+FORMULA()");
+  assert.equal(escapeCsvCell('-cmd'), "'-cmd");
+
+  // Numbers & phone numbers remain clean
+  assert.equal(escapeCsvCell('-12.5'), '-12.5');
+  assert.equal(escapeCsvCell('+5'), '+5');
+  assert.equal(escapeCsvCell('+6281234567890'), '+6281234567890');
+
+  // Round-trip through parseCsvMatrix / unescapeCsvFormulaPrefix
+  assert.equal(unescapeCsvFormulaPrefix("'=SUM(A1:A2)"), '=SUM(A1:A2)');
+  assert.equal(unescapeCsvFormulaPrefix("'-cmd"), '-cmd');
+  const csv = `catatan,telepon\n${escapeCsvCell('=1+1')},${escapeCsvCell('+6281234567890')}\n`;
+  const matrix = parseCsvMatrix(csv);
+  assert.deepEqual(matrix.headers, ['catatan', 'telepon']);
+  assert.equal(matrix.rows[0][0], '=1+1');
+  assert.equal(matrix.rows[0][1], '+6281234567890');
+  console.log('✓ escapeCsvCell netralisasi formula & impor ulang CSV tanpa rusak');
+}
+
+function testLoginLogDocId() {
+  const hash = 'a'.repeat(64);
+  const ts = new Date('2026-12-26T18:30:00.000Z');
+  assert.equal(utcDateKey(ts), '2026-12-26');
+  const docId = buildLoginLogDocId(hash, ts);
+  assert.equal(docId, `${hash}_2026-12-26`);
+  assert.match(docId, /^[0-9a-f]{64}_\d{4}-\d{2}-\d{2}$/);
+  console.log('✓ Format ID login_logs harian UTC (<64-hex>_YYYY-MM-DD)');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
 testC3UnfilledMandatory();
 testC4MissingComponentMode();
-console.log('\nSemua tes unit Tahap C lulus!');
+testCopyCodeUrlAndValidation();
+testDeadlineWibLock();
+testCsvFormulaNeutralization();
+testLoginLogDocId();
+console.log('\nSemua tes unit lulus!');

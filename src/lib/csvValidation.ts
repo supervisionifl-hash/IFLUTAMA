@@ -22,8 +22,7 @@ import type {
 } from './types';
 import {
   formatCodeDisplay,
-  isValidLegacyCode,
-  isValidLoginOrCsvCode,
+  isValidMemberCode,
   isValidWhatsapp,
   normalizeCodeString,
   normalizeRelationship,
@@ -122,8 +121,8 @@ export function parseAndValidateMembersCsv(
 
     if (!kodeNorm) {
       errors.push('Kode kosong.');
-    } else if (!isValidLoginOrCsvCode(kodeNorm)) {
-      errors.push(`Kode "${rawKode.trim()}" harus berformat XXXX-XXXX-XXXX (12 karakter) atau kode lama 5 digit.`);
+    } else if (!isValidMemberCode(kodeNorm)) {
+      errors.push(`Kode "${rawKode.trim()}" harus berformat XXXX-XXXX-XXXX (12 karakter).`);
     } else if (seenCodes.has(kodeNorm)) {
       const prev = seenCodes.get(kodeNorm);
       errors.push(
@@ -133,9 +132,6 @@ export function parseAndValidateMembersCsv(
       );
     } else {
       seenCodes.set(kodeNorm, idx + 2);
-      if (isValidLegacyCode(kodeNorm)) {
-        warnings.push('Kode lama 5 digit terdeteksi. Disarankan migrasi ke format XXXX-XXXX-XXXX.');
-      }
     }
 
     const nameKey = nama.toLowerCase();
@@ -456,12 +452,12 @@ export function parseAndValidateMeetingCsv(
 
     if (!kode) {
       errors.push('Kolom kode wajib diisi.');
-    } else if (!isValidLoginOrCsvCode(kode)) {
-      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX atau kode lama 5 digit.`);
+    } else if (!isValidMemberCode(kode)) {
+      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX (12 karakter).`);
     }
 
     const member = kode ? memberByCode.get(kode) : undefined;
-    if (kode && isValidLoginOrCsvCode(kode)) {
+    if (kode && isValidMemberCode(kode)) {
       if (seenCodes.has(kode)) {
         errors.push(`Kode ${formatCodeDisplay(kode)} duplikat dengan baris ${seenCodes.get(kode)}.`);
       } else {
@@ -1143,12 +1139,12 @@ export function parseAndValidateEventAttendanceCsv(
 
     if (!kode) {
       errors.push('Kolom kode wajib diisi.');
-    } else if (!isValidLoginOrCsvCode(kode)) {
-      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX atau kode lama 5 digit.`);
+    } else if (!isValidMemberCode(kode)) {
+      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX (12 karakter).`);
     }
 
     const member = kode ? memberByCode.get(kode) : undefined;
-    if (kode && isValidLoginOrCsvCode(kode)) {
+    if (kode && isValidMemberCode(kode)) {
       if (seenCodes.has(kode)) {
         errors.push(`Kode ${formatCodeDisplay(kode)} duplikat dengan baris ${seenCodes.get(kode)}.`);
       } else {

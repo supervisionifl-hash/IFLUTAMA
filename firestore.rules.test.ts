@@ -17,10 +17,13 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -273,8 +276,84 @@ async function runTests() {
     );
     await assertFails(getDoc(doc(stranger, 'periods', PERIOD_ID, 'assignments', ASG_A_TO_B)));
 
+    // --- Tolak kode lama 5 digit pada admin_members ---
+    await assertFails(
+      setDoc(doc(primary1, 'periods', PERIOD_ID, 'admin_members', 'mbr-old'), {
+        id: 'mbr-old',
+        code: '00101',
+        codeHash: 'c'.repeat(64),
+        name: 'Anggota Lama',
+        role: 'Staf',
+        department: 'HRD',
+        division: 'S&R',
+        email: 'old@example.com',
+        active: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // --- Kunci otomatis setelah deadlineAt lewat (meski isOpen == true) ---
+    await testEnv.clearFirestore();
+    await seedFixture(testEnv);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'periods', PERIOD_ID), {
+        isOpen: true,
+        deadlineAt: Timestamp.fromMillis(Date.now() - 60_000),
+      });
+    });
+    const expiredBatch = writeBatch(anonDb);
+    expiredBatch.set(
+      doc(anonDb, 'periods', PERIOD_ID, 'responses', ASG_A_TO_B),
+      validResponsePayload()
+    );
+    expiredBatch.update(doc(anonDb, 'periods', PERIOD_ID, 'portal_progress', CODE_HASH_A), {
+      submittedIds: [ASG_A_TO_B],
+      updatedAt: serverTimestamp(),
+    });
+    await assertFails(expiredBatch.commit());
+
+    // --- login_logs: create 1x/hari UTC, tanpa update/get/list/delete non-admin ---
+    const utcNow = new Date();
+    const utcKey = `${utcNow.getUTCFullYear()}-${String(utcNow.getUTCMonth() + 1).padStart(2, '0')}-${String(
+      utcNow.getUTCDate()
+    ).padStart(2, '0')}`;
+    const validLogId = `${CODE_HASH_A}_${utcKey}`;
+    await assertSucceeds(
+      setDoc(doc(anonDb, 'periods', PERIOD_ID, 'login_logs', validLogId), {
+        codeHash: CODE_HASH_A,
+        loggedInAt: serverTimestamp(),
+      })
+    );
+    // Duplikat / update di hari yang sama ditolak
+    await assertFails(
+      setDoc(doc(anonDb, 'periods', PERIOD_ID, 'login_logs', validLogId), {
+        codeHash: CODE_HASH_A,
+        loggedInAt: serverTimestamp(),
+      })
+    );
+    // Hash tak dikenal ditolak
+    await assertFails(
+      setDoc(doc(anonDb, 'periods', PERIOD_ID, 'login_logs', `${'f'.repeat(64)}_${utcKey}`), {
+        codeHash: 'f'.repeat(64),
+        loggedInAt: serverTimestamp(),
+      })
+    );
+    // Tanggal ID salah ditolak
+    await assertFails(
+      setDoc(doc(anonDb, 'periods', PERIOD_ID, 'login_logs', `${CODE_HASH_B}_2020-01-01`), {
+        codeHash: CODE_HASH_B,
+        loggedInAt: serverTimestamp(),
+      })
+    );
+    // Non-admin tidak boleh get / list
+    await assertFails(getDoc(doc(anonDb, 'periods', PERIOD_ID, 'login_logs', validLogId)));
+    await assertFails(getDocs(collection(anonDb, 'periods', PERIOD_ID, 'login_logs')));
+    // Admin boleh list & baca
+    await assertSucceeds(getDocs(collection(primary1, 'periods', PERIOD_ID, 'login_logs')));
+
     assert.ok(true, 'All Firestore rules assertions passed');
-    console.log('PASS: Semua tes Firestore Rules (A3–A6) lulus.');
+    console.log('PASS: Semua tes Firestore Rules (A3–A6, 5-digit reject, deadlineAt, login_logs) lulus.');
   } finally {
     await testEnv.cleanup();
   }

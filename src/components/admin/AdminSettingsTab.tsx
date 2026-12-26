@@ -19,7 +19,12 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
-import { DEFAULT_QUESTION_ITEMS, isPrimaryAdminEmail, PRIMARY_ADMIN_EMAILS } from '../../lib/constants';
+import {
+  DEFAULT_PORTAL_URL,
+  DEFAULT_QUESTION_ITEMS,
+  isPrimaryAdminEmail,
+  PRIMARY_ADMIN_EMAILS,
+} from '../../lib/constants';
 import {
   clearCachedGmailToken,
   connectGmailWithPopup,
@@ -36,13 +41,14 @@ import {
 } from '../../lib/bulkJobState';
 import {
   addAdminUser,
+  cleanupLegacyFiveDigitData,
   clearMemberRatersCache,
   createPeriod,
   createRegenAllPlan,
   deleteSinglePeriodCompletely,
-  executeLegacyCodeMigration,
+  getDeleteAllStats,
+  getDeletePeriodStats,
   listAdminUsers,
-  previewLegacyCodeMigration,
   regenerateAllMemberCodes,
   regenerateSingleMemberCode,
   removeAdminUser,
@@ -50,8 +56,11 @@ import {
   saveEmailLog,
   syncRaterStatusesForPeriod,
   updatePeriodSettings,
-  type LegacyCodeMigrationItem,
 } from '../../lib/firestoreService';
+import {
+  downloadAllDataBackupJson,
+  downloadPeriodBackupJson,
+} from '../../lib/backupExport';
 import {
   cloneDefaultEmailSettings,
   fetchEmailSettings,
@@ -93,18 +102,32 @@ import {
   DEFAULT_RATER_WA_TEMPLATE,
   downloadCsvFile,
   getPeriodQuestionItems,
-  isValidLegacyCode,
+  isPeriodClosedNow,
 } from '../../lib/utils';
 import { BrandLogo } from '../BrandLogo';
 import { ConfirmModal } from '../ConfirmModal';
+import { DangerDeleteModal } from '../DangerDeleteModal';
 import { Modal } from '../Modal';
 import { TermRaportPicker } from './TermRaportPicker';
+
+export type AdminSettingsGroup =
+  | 'all'
+  | 'email'
+  | 'email_template'
+  | 'period'
+  | 'peer_questions'
+  | 'peer_status'
+  | 'peer_raters'
+  | 'logo'
+  | 'admin'
+  | 'danger';
 
 interface AdminSettingsTabProps {
   data: AdminDashboardData;
   currentAdminEmail: string;
   totalPeriodsCount: number;
-  initialGroup?: 'all' | 'email' | 'email_template' | 'period' | 'logo' | 'admin';
+  initialGroup?: AdminSettingsGroup;
+  hideGroupBar?: boolean;
   onRefresh: () => Promise<void>;
   onPatchData?: (updater: (prev: AdminDashboardData) => AdminDashboardData) => void;
   onSwitchPeriod: (periodId: string) => Promise<void>;
@@ -120,6 +143,7 @@ export function AdminSettingsTab({
   currentAdminEmail,
   totalPeriodsCount,
   initialGroup = 'all',
+  hideGroupBar = false,
   onRefresh,
   onPatchData,
   onSwitchPeriod,
@@ -130,15 +154,9 @@ export function AdminSettingsTab({
   const { period, members, assignments, responses, emailLogs } = data;
   const isPrimary = isPrimaryAdminEmail(currentAdminEmail);
 
-  // Legacy 5-digit code migration state
-  const legacyMembers = useMemo(
-    () => members.filter((m) => isValidLegacyCode(m.code)),
-    [members]
-  );
-  const [migrationPlan, setMigrationPlan] = useState<LegacyCodeMigrationItem[] | null>(null);
-  const [migrationBackupDone, setMigrationBackupDone] = useState(false);
-  const [migrationBusy, setMigrationBusy] = useState(false);
-  const [migrationSummary, setMigrationSummary] = useState<string | null>(null);
+  // Legacy 5-digit leftover cleanup state
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+  const [cleanupSummary, setCleanupSummary] = useState<string | null>(null);
 
   // Period settings & custom questions form
   const [periodName, setPeriodName] = useState(period.name);
@@ -188,7 +206,7 @@ export function AdminSettingsTab({
   const [resettingAll, setResettingAll] = useState(false);
 
   // Gmail sending state
-  const [formUrl, setFormUrl] = useState(() => window.location.origin);
+  const [formUrl, setFormUrl] = useState(DEFAULT_PORTAL_URL);
   const [gmailConnected, setGmailConnected] = useState(() => Boolean(getCachedGmailToken()));
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [previewMember, setPreviewMember] = useState<AdminMember | null>(null);
@@ -226,9 +244,7 @@ export function AdminSettingsTab({
   const [emailSettings, setEmailSettings] = useState<EmailSettingsDoc>(() =>
     cloneDefaultEmailSettings()
   );
-  const [settingsGroup, setSettingsGroup] = useState<
-    'all' | 'email' | 'email_template' | 'period' | 'logo' | 'admin'
-  >(initialGroup);
+  const [settingsGroup, setSettingsGroup] = useState<AdminSettingsGroup>(initialGroup);
 
   useEffect(() => {
     setSettingsGroup(initialGroup);
@@ -447,7 +463,7 @@ export function AdminSettingsTab({
   const handleConfirmSingleSend = async () => {
     const target = singleSendTarget;
     if (!target) return;
-    const cleanUrl = formUrl.trim() || window.location.origin;
+    const cleanUrl = formUrl.trim() || DEFAULT_PORTAL_URL;
 
     if (!isValidRecipientEmail(target.email)) {
       const errorMsg = 'Email belum diisi atau tidak valid';
@@ -539,7 +555,7 @@ export function AdminSettingsTab({
   };
 
   const handleConfirmBulkSend = async () => {
-    const cleanUrl = formUrl.trim() || window.location.origin;
+    const cleanUrl = formUrl.trim() || DEFAULT_PORTAL_URL;
     const targets = unsentCandidates.slice(0, MAX_EMAILS_PER_RUN);
     if (targets.length === 0) {
       setConfirmBulkSend(false);
@@ -844,91 +860,48 @@ export function AdminSettingsTab({
     onNotify('success', 'Rencana lanjutan ganti kode dibersihkan.');
   };
 
-  const handlePreviewLegacyMigration = async () => {
-    setMigrationSummary(null);
-    setMigrationBackupDone(false);
-    setMigrationBusy(true);
+  const handleCleanupLegacyCodes = async () => {
+    setCleanupSummary(null);
+    setCleanupBusy(true);
     try {
-      const plan = await previewLegacyCodeMigration(period.id, members);
-      setMigrationPlan(plan);
-      if (plan.length === 0) {
-        onNotify('success', 'Semua anggota sudah memakai kode format XXXX-XXXX-XXXX.');
-      }
-    } catch (err) {
-      onNotify('error', formatReadableError(err));
-    } finally {
-      setMigrationBusy(false);
-    }
-  };
-
-  const handleDownloadMigrationBackup = () => {
-    if (!migrationPlan) return;
-    const backup = {
-      exportedAt: new Date().toISOString(),
-      periodId: period.id,
-      periodName: period.name,
-      members,
-      assignments,
-      responses,
-      migrationPlan: migrationPlan.map(({ memberId, name, email, oldCode, newCode }) => ({
-        memberId,
-        name,
-        email,
-        oldCode,
-        newCode,
-      })),
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `CADANGAN-migrasi-kode-${period.id}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMigrationBackupDone(true);
-    onNotify('success', 'Cadangan JSON berhasil diunduh. Tombol Jalankan Migrasi sekarang aktif.');
-  };
-
-  const handleExecuteLegacyMigration = async () => {
-    if (!migrationPlan || migrationPlan.length === 0 || !migrationBackupDone) return;
-    setMigrationBusy(true);
-    try {
-      const result = await executeLegacyCodeMigration({
+      const result = await cleanupLegacyFiveDigitData({
         periodId: period.id,
         allMembers: members,
         allAssignments: assignments,
         allResponses: responses,
-        plan: migrationPlan,
       });
       clearMemberRatersCache();
-      if (onPatchData) {
-        onPatchData((prev) => {
-          const nextLogs = { ...prev.emailLogs };
-          for (const item of result.migrated) {
-            delete nextLogs[item.memberId];
-          }
-          return {
-            ...prev,
-            members: result.nextMembers,
-            emailLogs: nextLogs,
-          };
-        });
-      } else {
-        await onRefresh();
+      const upgradedCount = result.upgradedMembers.length;
+      const msg =
+        upgradedCount === 0 && result.deletedStaleDocs === 0
+          ? 'Bersih: tidak ditemukan sisa kode 5 digit atau dokumen hash lama pada periode ini.'
+          : [
+              upgradedCount > 0
+                ? `${upgradedCount} anggota berkode lama dipindahkan ke format XXXX-XXXX-XXXX (${result.upgradedMembers
+                    .map((u) => u.name)
+                    .join(', ')})${
+                    result.movedRaports > 0 ? ` — ${result.movedRaports} raport terbit ikut dipindahkan` : ''
+                  }.`
+                : '',
+              result.deletedStaleDocs > 0
+                ? `${result.deletedStaleDocs} dokumen hash kode lama dihapus.`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+      setCleanupSummary(msg);
+      if (upgradedCount > 0) {
+        if (onPatchData) {
+          onPatchData((prev) => ({ ...prev, members: result.nextMembers }));
+        } else {
+          await onRefresh();
+        }
       }
-      const msg = `${result.migrated.length} kode lama berhasil dimigrasi ke XXXX-XXXX-XXXX${
-        result.movedRaports > 0 ? ` (${result.movedRaports} raport terbit ikut dipindahkan)` : ''
-      }. Status email mereka direset agar Anda dapat mengirim ulang email kode baru.`;
-      setMigrationSummary(msg);
-      setMigrationPlan(null);
-      setMigrationBackupDone(false);
       onNotify('success', msg);
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
-      setMigrationBusy(false);
+      setCleanupBusy(false);
     }
   };
 
@@ -1055,7 +1028,7 @@ export function AdminSettingsTab({
     if (!previewMember) return null;
     return buildInvitationEmail(
       previewMember,
-      formUrl.trim() || window.location.origin,
+      formUrl.trim() || DEFAULT_PORTAL_URL,
       period.name,
       emailSettings,
       period.deadline
@@ -1077,43 +1050,52 @@ export function AdminSettingsTab({
   const scaleCount = questionItems.filter((q) => q.type === 'scale').length;
   const textCount = questionItems.filter((q) => q.type === 'text').length;
 
+  const closedNow = isPeriodClosedNow(period);
+
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Pengaturan</h2>
-        <p className="mt-1 text-[16px] text-[#4A5D75]">
-          Pilih kelompok di bawah agar lebih rapi dan cepat ditemukan.
-        </p>
-      </div>
+      {!hideGroupBar && (
+        <>
+          <div>
+            <h2 className="text-[28px] font-bold text-[#0F2544] tracking-tight">Pengaturan</h2>
+            <p className="mt-1 text-[16px] text-[#4A5D75]">
+              Pilih kelompok di bawah agar lebih rapi dan cepat ditemukan.
+            </p>
+          </div>
 
-      {/* iPhone Settings-style Group Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Kelompok pengaturan">
-        {(
-          [
-            { key: 'all', label: 'Semua' },
-            { key: 'period', label: 'Periode & Pertanyaan' },
-            { key: 'logo', label: 'Logo IFL' },
-            { key: 'email', label: 'Email & Kode' },
-            { key: 'email_template', label: 'Template Email' },
-            { key: 'admin', label: 'Admin & Hapus Data' },
-          ] as const
-        ).map((g) => (
-          <button
-            key={g.key}
-            type="button"
-            role="tab"
-            aria-selected={settingsGroup === g.key}
-            onClick={() => setSettingsGroup(g.key)}
-            className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
-              settingsGroup === g.key
-                ? 'bg-[#0F2544] text-white shadow-sm'
-                : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
-            }`}
-          >
-            {g.label}
-          </button>
-        ))}
-      </div>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Kelompok pengaturan">
+            {(
+              [
+                { key: 'all', label: 'Semua' },
+                { key: 'period', label: 'Periode' },
+                { key: 'peer_status', label: 'Status & Tenggat' },
+                { key: 'peer_questions', label: 'Pertanyaan' },
+                { key: 'peer_raters', label: 'Penilaiku' },
+                { key: 'logo', label: 'Logo IFL' },
+                { key: 'email', label: 'Kode & Email' },
+                { key: 'email_template', label: 'Template Email' },
+                { key: 'admin', label: 'Admin HRD' },
+                { key: 'danger', label: 'Zona Berbahaya' },
+              ] as const
+            ).map((g) => (
+              <button
+                key={g.key}
+                type="button"
+                role="tab"
+                aria-selected={settingsGroup === g.key}
+                onClick={() => setSettingsGroup(g.key)}
+                className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
+                  settingsGroup === g.key
+                    ? 'bg-[#0F2544] text-white shadow-sm'
+                    : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
+                }`}
+              >
+                {g.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       {/* 1. Kode Akses & Kirim Email via Gmail */}
       <section className={`${settingsGroup === 'all' || settingsGroup === 'email' ? '' : 'hidden'} ios-card p-5 sm:p-6 space-y-5`}>
@@ -1150,91 +1132,32 @@ export function AdminSettingsTab({
           </div>
         </div>
 
-        {(legacyMembers.length > 0 || migrationSummary) && (
-          <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-              <div>
-                <h4 className="text-sm font-bold text-[#92400E]">
-                  Migrasi Kode Lama (5 digit → XXXX-XXXX-XXXX)
-                </h4>
-                {legacyMembers.length > 0 ? (
-                  <p className="mt-1 text-xs text-[#78350F] leading-relaxed">
-                    Ditemukan <strong>{legacyMembers.length} anggota</strong> yang masih memakai kode 5 digit lama.
-                    Unduh cadangan JSON terlebih dahulu sebelum menjalankan migrasi. Raport terbit ikut dipindahkan ke hash baru, dan seluruh jawaban tetap aman.
-                  </p>
-                ) : (
-                  <p className="mt-1 text-xs text-[#0F766E] font-medium leading-relaxed">
-                    {migrationSummary}
-                  </p>
-                )}
-              </div>
-              {legacyMembers.length > 0 && !migrationPlan && (
-                <button
-                  type="button"
-                  disabled={migrationBusy}
-                  onClick={handlePreviewLegacyMigration}
-                  className="min-h-[38px] px-3.5 rounded-xl bg-[#92400E] hover:bg-[#78350F] text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  {migrationBusy ? 'Menyiapkan...' : 'Buat Pratinjau Migrasi'}
-                </button>
-              )}
+        <div className="rounded-xl border border-[#DCE3EC] bg-[#F8FAFC] p-4 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h4 className="text-sm font-bold text-[#0F2544]">
+                Pembersihan Sisa Kode 5 Digit Lama
+              </h4>
+              <p className="mt-0.5 text-xs text-[#4A607A] leading-relaxed">
+                Satu-satunya format kode aktif adalah <span className="font-mono font-semibold">XXXX-XXXX-XXXX</span>.
+                Tombol ini memeriksa dan menghapus sisa dokumen hash kode 5 digit tanpa menghapus anggota, jawaban, atau raport.
+              </p>
             </div>
-
-            {migrationPlan && migrationPlan.length > 0 && (
-              <div className="space-y-3 pt-2 border-t border-[#FDE68A]">
-                <div className="max-h-56 overflow-y-auto rounded-lg border border-[#FDE68A] bg-white">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-[#FEF3C7] text-[#92400E] sticky top-0">
-                      <tr>
-                        <th className="py-2 px-3">Nama</th>
-                        <th className="py-2 px-3">Kode Lama</th>
-                        <th className="py-2 px-3">Kode Baru</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#FEF3C7]">
-                      {migrationPlan.map((item) => (
-                        <tr key={item.memberId}>
-                          <td className="py-1.5 px-3 text-[#0F2544] font-medium">{item.name}</td>
-                          <td className="py-1.5 px-3 font-mono text-[#64748B]">{item.oldCode}</td>
-                          <td className="py-1.5 px-3 font-mono font-semibold text-[#0B6B63]">{item.newCode}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleDownloadMigrationBackup}
-                    className="min-h-[38px] px-3.5 rounded-xl border border-[#0F2544] bg-white hover:bg-[#F8FAFC] text-[#0F2544] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{migrationBackupDone ? 'Cadangan JSON Terunduh' : '1. Unduh Cadangan JSON'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!migrationBackupDone || migrationBusy}
-                    onClick={handleExecuteLegacyMigration}
-                    className="min-h-[38px] px-3.5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    {migrationBusy ? 'Memigrasikan...' : `2. Jalankan Migrasi (${migrationPlan.length})`}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={migrationBusy}
-                    onClick={() => {
-                      setMigrationPlan(null);
-                      setMigrationBackupDone(false);
-                    }}
-                    className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-[#78350F] hover:bg-[#FEF3C7] cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              disabled={cleanupBusy}
+              onClick={handleCleanupLegacyCodes}
+              className="min-h-[38px] px-3.5 rounded-xl border border-[#0F2544] bg-white hover:bg-[#F1F5F9] text-[#0F2544] text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {cleanupBusy ? 'Memeriksa...' : 'Periksa & Bersihkan Sisa Kode Lama'}
+            </button>
           </div>
-        )}
+          {cleanupSummary && (
+            <p className="text-xs font-medium text-[#0B6B63] pt-1 border-t border-[#DCE3EC]">
+              {cleanupSummary}
+            </p>
+          )}
+        </div>
 
         {/* Form URL & Template Preview Row */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4">
@@ -1470,13 +1393,32 @@ export function AdminSettingsTab({
       {/* 2. Pengaturan Periode, Tenggat & Editor Pertanyaan Custom */}
       <form
         onSubmit={handleSavePeriod}
-        className={`${settingsGroup === 'all' || settingsGroup === 'period' ? '' : 'hidden'} ios-card p-5 sm:p-6 space-y-5`}
+        className={`${
+          settingsGroup === 'all' ||
+          settingsGroup === 'period' ||
+          settingsGroup === 'peer_status' ||
+          settingsGroup === 'peer_questions'
+            ? ''
+            : 'hidden'
+        } ios-card p-5 sm:p-6 space-y-5`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-bold text-[#0F2544]">Status Periode, Tenggat &amp; Pertanyaan Custom</h3>
+            <h3 className="text-base font-bold text-[#0F2544]">
+              {settingsGroup === 'peer_questions'
+                ? 'Pertanyaan Peer Assessment'
+                : settingsGroup === 'peer_status'
+                  ? 'Status Pengisian & Tenggat Waktu (WIB)'
+                  : 'Pengaturan Periode Aktif'}
+            </h3>
             <p className="mt-0.5 text-xs text-[#64748B]">
-              {scaleCount} skala 1–5 · {textCount} teks bebas (maks. {MAX_QUESTIONS} butir).
+              {settingsGroup === 'peer_questions'
+                ? `${scaleCount} skala 1–5 · ${textCount} teks bebas (maks. ${MAX_QUESTIONS} butir).`
+                : settingsGroup === 'peer_status'
+                  ? closedNow
+                    ? 'Status efektif saat ini: Sudah ditutup. Perpanjang tenggat atau buka kembali untuk menerima jawaban.'
+                    : 'Status efektif saat ini: Dibuka. Pengisian terkunci otomatis pukul 23.59 WIB pada tanggal tenggat.'
+                  : `${scaleCount} skala 1–5 · ${textCount} teks bebas (maks. ${MAX_QUESTIONS} butir).`}
             </p>
           </div>
           <button
@@ -1489,53 +1431,75 @@ export function AdminSettingsTab({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-[#334E68] mb-1.5">Nama Periode</label>
-            <TermRaportPicker value={periodName} onChange={setPeriodName} />
-            <input
-              value={periodName}
-              onChange={(e) => setPeriodName(e.target.value)}
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#334E68] mb-1.5">Tenggat Waktu (opsional)</label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm"
-              />
-              {deadline && (
-                <button
-                  type="button"
-                  onClick={() => setDeadline('')}
-                  title="Hapus tenggat"
-                  className="min-h-[42px] px-2.5 rounded-xl border border-[#CBD5E1] text-[#64748B] hover:text-[#B91C1C] hover:border-[#FECACA] cursor-pointer"
-                  aria-label="Hapus tenggat"
+        {(settingsGroup === 'all' || settingsGroup === 'period' || settingsGroup === 'peer_status') && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {(settingsGroup === 'all' || settingsGroup === 'period') && (
+              <div>
+                <label className="block text-xs font-semibold text-[#334E68] mb-1.5">Nama Periode</label>
+                <TermRaportPicker value={periodName} onChange={setPeriodName} />
+                <input
+                  value={periodName}
+                  onChange={(e) => setPeriodName(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm"
+                />
+              </div>
+            )}
+            {(settingsGroup === 'all' || settingsGroup === 'peer_status' || settingsGroup === 'period') && (
+              <div>
+                <label className="block text-xs font-semibold text-[#334E68] mb-1.5">
+                  Tenggat Waktu (opsional, 23.59 WIB)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={deadline}
+                    onChange={(e) => setDeadline(e.target.value)}
+                    className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm"
+                  />
+                  {deadline && (
+                    <button
+                      type="button"
+                      onClick={() => setDeadline('')}
+                      title="Hapus tenggat"
+                      className="min-h-[42px] px-2.5 rounded-xl border border-[#CBD5E1] text-[#64748B] hover:text-[#B91C1C] hover:border-[#FECACA] cursor-pointer"
+                      aria-label="Hapus tenggat"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-[#64748B]">
+                  Kosong = tidak dikunci otomatis. Lewat 23.59 WIB otomatis menjadi &ldquo;Sudah ditutup&rdquo;.
+                </p>
+              </div>
+            )}
+            {(settingsGroup === 'all' || settingsGroup === 'peer_status' || settingsGroup === 'period') && (
+              <div>
+                <label className="block text-xs font-semibold text-[#334E68] mb-1.5">Status Pengisian</label>
+                <select
+                  value={isOpen ? 'open' : 'closed'}
+                  onChange={(e) => setIsOpen(e.target.value === 'open')}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm bg-white"
                 >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
+                  <option value="open">Dibuka (anggota dapat mengirim)</option>
+                  <option value="closed">Ditutup (hanya baca)</option>
+                </select>
+                {closedNow && (
+                  <p className="mt-1 text-[11px] font-semibold text-[#92400E]">
+                    Saat ini berstatus Sudah ditutup.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-semibold text-[#334E68] mb-1.5">Status Pengisian</label>
-            <select
-              value={isOpen ? 'open' : 'closed'}
-              onChange={(e) => setIsOpen(e.target.value === 'open')}
-              className="w-full min-h-[42px] px-3 rounded-xl border border-[#CBD5E1] text-sm bg-white"
-            >
-              <option value="open">Dibuka (anggota dapat mengirim)</option>
-              <option value="closed">Ditutup (hanya baca)</option>
-            </select>
-          </div>
-        </div>
+        )}
 
         {/* Custom Questions Editor */}
-        <div className="pt-4 border-t border-[#EDF2F7] space-y-4">
+        <div
+          className={`${
+            settingsGroup === 'all' || settingsGroup === 'peer_questions' ? '' : 'hidden'
+          } pt-4 border-t border-[#EDF2F7] space-y-4`}
+        >
           {questionsLocked && (
             <div className="rounded-[16px] bg-[#FFFBEB] border border-[#FDE68A] p-4 flex items-start gap-3 text-[15px] text-[#78350F]">
               <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
@@ -1726,7 +1690,7 @@ export function AdminSettingsTab({
       </form>
 
       {/* 3b. Fitur Penilaiku & Pengingat WhatsApp */}
-      <section className={`${settingsGroup === 'all' || settingsGroup === 'period' ? '' : 'hidden'} ios-card p-5 sm:p-6 space-y-5`}>
+      <section className={`${settingsGroup === 'all' || settingsGroup === 'peer_raters' ? '' : 'hidden'} ios-card p-5 sm:p-6 space-y-5`}>
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
             <h3 className="text-[17px] font-bold text-[#0F2544]">
@@ -1816,7 +1780,7 @@ export function AdminSettingsTab({
       </section>
 
       {/* 4. Hapus Periode Ini / Reset Semua Data ke 0 */}
-      <section className={`${settingsGroup === 'all' || settingsGroup === 'admin' ? '' : 'hidden'} bg-[#FEF2F2] border border-[#FECACA] rounded-[24px] p-5 sm:p-6 space-y-4`}>
+      <section className={`${settingsGroup === 'all' || settingsGroup === 'danger' ? '' : 'hidden'} bg-[#FEF2F2] border border-[#FECACA] rounded-[24px] p-5 sm:p-6 space-y-4`}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#FECACA]">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">Hapus Periode &ldquo;{period.name}&rdquo;</h3>
@@ -2243,7 +2207,7 @@ export function AdminSettingsTab({
         title="Kirim Email Kode Unik?"
         description={
           singleSendTarget
-            ? `Kirim kode unik "${singleSendTarget.code}" milik ${singleSendTarget.name} ke alamat "${singleSendTarget.email || '(kosong)'}" melalui akun Gmail Anda? Tautan formulir: ${formUrl.trim() || window.location.origin}`
+            ? `Kirim kode unik "${singleSendTarget.code}" milik ${singleSendTarget.name} ke alamat "${singleSendTarget.email || '(kosong)'}" melalui akun Gmail Anda? Tautan formulir: ${formUrl.trim() || DEFAULT_PORTAL_URL}`
             : ''
         }
         confirmLabel="Ya, Kirim Email"
@@ -2256,7 +2220,7 @@ export function AdminSettingsTab({
       <ConfirmModal
         open={confirmBulkSend}
         title="Kirim Email ke Semua Anggota Belum Terkirim?"
-        description={`Akan memproses ${Math.min(unsentCandidates.length, MAX_EMAILS_PER_RUN)} anggota yang belum berstatus "Terkirim" (maks. ${MAX_EMAILS_PER_RUN} per klik) melalui akun Gmail Anda. Anggota yang emailnya kosong/tidak valid akan otomatis ditandai "tidak terkirim". Tautan formulir: ${formUrl.trim() || window.location.origin}`}
+        description={`Akan memproses ${Math.min(unsentCandidates.length, MAX_EMAILS_PER_RUN)} anggota yang belum berstatus "Terkirim" (maks. ${MAX_EMAILS_PER_RUN} per klik) melalui akun Gmail Anda. Anggota yang emailnya kosong/tidak valid akan otomatis ditandai "tidak terkirim". Tautan formulir: ${formUrl.trim() || DEFAULT_PORTAL_URL}`}
         confirmLabel="Ya, Kirim Semua"
         loading={bulkSending}
         onConfirm={handleConfirmBulkSend}
@@ -2277,28 +2241,33 @@ export function AdminSettingsTab({
         onCancel={() => setConfirmRegenAll(false)}
       />
 
-      {/* Confirmation: Delete Single Period */}
-      <ConfirmModal
+      {/* 4-Step Layered Danger Delete: Single Period */}
+      <DangerDeleteModal
         open={confirmDeletePeriod}
-        title={`Hapus Periode "${period.name}"?`}
-        description={`Seluruh ${members.length} anggota, ${assignments.length} pembagian, kode akses, log email, dan ${responses.length} jawaban pada periode "${period.name}" beserta dokumen periodenya akan dihapus permanen.`}
-        confirmLabel="Ya, Hapus Periode Ini"
-        danger
-        loading={deletingPeriod}
-        onConfirm={handleConfirmDeletePeriod}
-        onCancel={() => setConfirmDeletePeriod(false)}
+        mode="period"
+        periodName={period.name}
+        loadStats={() => getDeletePeriodStats(period.id)}
+        onDownloadBackup={async () => {
+          await downloadPeriodBackupJson(period.id, period.name);
+        }}
+        onConfirmDelete={handleConfirmDeletePeriod}
+        onClose={() => {
+          if (!deletingPeriod) setConfirmDeletePeriod(false);
+        }}
       />
 
-      {/* Confirmation: Reset Everything to True Zero */}
-      <ConfirmModal
+      {/* 4-Step Layered Danger Delete: All Data */}
+      <DangerDeleteModal
         open={confirmResetAll}
-        title="Hapus Semua Data & Semua Periode?"
-        description={`Tindakan ini akan menghapus permanen SELURUH ${totalPeriodsCount} periode (termasuk nama periode di atas), semua anggota, pembagian, kode akses, log email, jawaban penilaian, dan pengaturan aktif. Aplikasi akan benar-benar kosong (0 data).`}
-        confirmLabel="Ya, Hapus Semua (0 Data)"
-        danger
-        loading={resettingAll}
-        onConfirm={handleConfirmResetAll}
-        onCancel={() => setConfirmResetAll(false)}
+        mode="all"
+        loadStats={getDeleteAllStats}
+        onDownloadBackup={async () => {
+          await downloadAllDataBackupJson();
+        }}
+        onConfirmDelete={handleConfirmResetAll}
+        onClose={() => {
+          if (!resettingAll) setConfirmResetAll(false);
+        }}
       />
     </div>
   );
