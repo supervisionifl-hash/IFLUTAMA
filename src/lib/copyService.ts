@@ -12,8 +12,69 @@ import {
 
 const SITE_COPY_COLLECTION = 'site_copy';
 const SITE_COPY_DOC_ID = 'main';
-const COPY_CACHE_KEY = 'ifl_site_copy_v1';
+const COPY_CACHE_KEY = 'ifl_site_copy_v2';
 const LEGACY_CACHE_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Exact v1 default strings that must automatically upgrade to the new v2 copy
+ * so stale values saved in Firestore `site_copy/main` never reappear (Tahap D4).
+ */
+export const LEGACY_V1_COPY_VALUES: Record<string, string[]> = {
+  login_hero_title: ['Ruang anggota untuk menilai teman dan cek raportmu.'],
+  login_hero_desc: [
+    'Cukup masukkan kode akses dari Supervision & Recruitment (HRD). Semua jawaban dan raportmu dijaga kerahasiaannya.',
+  ],
+  login_hero_badge: ['Akses aman · Tanpa perlu login email'],
+  login_form_title: ['Masukkan kode akses kamu'],
+  login_form_desc: [
+    'Tulis kode berformat XXXX-XXXX-XXXX dari pesan Supervision & Recruitment (HRD). Huruf besar/kecil, spasi, dan tanda hubung tidak berpengaruh.',
+  ],
+  login_code_label: ['Kode unik'],
+  login_forgot_help: [
+    'Lupa kode? Hubungi Manajer Supervision & Recruitment (HRD), Andika Dwi, agar kode dikirim ulang.',
+  ],
+  peer_intro: [
+    'Terima kasih telah menjadi bagian dari Indonesian Future Leaders! Yuk isi penilaian ini dengan jujur, objektif, dan membangun agar kita bisa bertumbuh bersama menjadi lebih baik.',
+  ],
+  form_submit_next_btn: ['Kirim & Lanjut Teman Berikutnya'],
+  form_secret_hint: ['Rahasia — tidak terlihat oleh teman yang kamu nilai.'],
+  raters_desc: [
+    'Pantau rekan yang sudah maupun belum mengisi penilaian untukmu. Nilai, komentar, dan peran tetap dirahasiakan.',
+  ],
+  profile_raport_note: [
+    'Ringkasan nilai ditampilkan di sini. Rincian lengkap, rumus, pesan anonim rekan, dan lampiran tersedia di file PDF raport.',
+  ],
+  pdf_toc_desc: [
+    'Ringkasan lengkap capaian kinerja, kehadiran dan keaktifan, serta penilaian sejawat untuk periode ini.',
+  ],
+  pdf_confidential_title: ['Catatan Kerahasiaan'],
+  pdf_confidential_note: [
+    'Catatan Kerahasiaan: Dokumen ini disiapkan khusus untuk anggota yang bersangkutan. Pesan rekan pada bagian Peer Assessment ditampilkan secara anonim tanpa nama, jabatan, atau waktu pengiriman dengan urutan acak untuk menjaga kenyamanan bersama.',
+  ],
+  pdf_sec1_desc: [
+    'Skala nilai 0–100 dengan dua angka desimal tanpa pembulatan ke atas sebelum penentuan predikat.',
+  ],
+  pdf_sec2_desc: [
+    'Catatan dan pesan ditampilkan apa adanya tanpa penyuntingan. Pesan dari rekan bersifat anonim (tanpa nama, jabatan, atau waktu) dengan urutan acak.',
+  ],
+  pdf_superior_note_title: ['Catatan dari Atasan — Key Performance Indicator (KPI)'],
+  pdf_peer_msg_title: ['Pesan Anonim Rekan'],
+  pdf_sec3_desc: [
+    'Seluruh lampiran ditempatkan di akhir dokumen ini, berisi rincian rata-rata per pertanyaan dan tautan berkas pendukung.',
+  ],
+  pdf_attach_note: [
+    'Catatan: Tautan berkas dikelola oleh Supervision & Recruitment (HRD). Kalau ada ketidaksesuaian data, silakan hubungi Manajer Supervision & Recruitment, Andika Dwi.',
+  ],
+  pdf_profile_greeting: [
+    'Terima kasih atas kontribusi dan semangatmu sepanjang periode ini. Berikut ringkasan capaian kinerjamu.',
+  ],
+  pdf_closing_desc: [
+    'Terus bertumbuh, berkolaborasi, dan memberi dampak positif bersama seluruh anggota.',
+  ],
+  pdf_closing_contact: [
+    'Supervision & Recruitment (HRD) · Bantuan & informasi: Manajer Supervision & Recruitment, Andika Dwi (supervisioniflmalang@gmail.com).',
+  ],
+};
 
 export interface SiteCopyDoc {
   texts: Record<string, string>;
@@ -23,6 +84,13 @@ export interface SiteCopyDoc {
 const ALLOWED_KEYS = new Set(COPY_FIELDS.map((f) => f.key));
 const MAX_LENGTH_BY_KEY = new Map(COPY_FIELDS.map((f) => [f.key, f.maxLength ?? 500]));
 
+function shouldUpgradeLegacyValue(key: string, value: string): boolean {
+  const olds = LEGACY_V1_COPY_VALUES[key];
+  if (olds && olds.includes(value)) return true;
+  if (value.includes('supervisioniflmalang@gmail.com')) return true;
+  return false;
+}
+
 export function sanitizeCopyMap(raw: unknown): Record<string, string> {
   const result: Record<string, string> = { ...DEFAULT_COPY_MAP };
   if (!raw || typeof raw !== 'object') return result;
@@ -30,9 +98,12 @@ export function sanitizeCopyMap(raw: unknown): Record<string, string> {
     if (!ALLOWED_KEYS.has(k) || typeof v !== 'string') continue;
     const maxLen = MAX_LENGTH_BY_KEY.get(k) ?? 500;
     const trimmed = v.slice(0, maxLen).trim();
-    if (trimmed.length > 0) {
-      result[k] = trimmed;
+    if (trimmed.length === 0) continue;
+    if (shouldUpgradeLegacyValue(k, trimmed)) {
+      result[k] = DEFAULT_COPY_MAP[k];
+      continue;
     }
+    result[k] = trimmed;
   }
   return result;
 }

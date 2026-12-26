@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminPortal } from './components/admin/AdminPortal';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppBackground } from './components/AppBackground';
+
+const AdminPortal = lazy(() =>
+  import('./components/admin/AdminPortal').then((m) => ({ default: m.AdminPortal }))
+);
+const MemberAssessmentView = lazy(() =>
+  import('./components/MemberAssessmentView').then((m) => ({ default: m.MemberAssessmentView }))
+);
+const MemberCompleteView = lazy(() =>
+  import('./components/MemberCompleteView').then((m) => ({ default: m.MemberCompleteView }))
+);
+const MemberDashboardView = lazy(() =>
+  import('./components/MemberDashboardView').then((m) => ({ default: m.MemberDashboardView }))
+);
+const MemberProfileView = lazy(() =>
+  import('./components/MemberProfileView').then((m) => ({ default: m.MemberProfileView }))
+);
+const MemberRaportView = lazy(() =>
+  import('./components/MemberRaportView').then((m) => ({ default: m.MemberRaportView }))
+);
+const MemberRatersView = lazy(() =>
+  import('./components/MemberRatersView').then((m) => ({ default: m.MemberRatersView }))
+);
 import { CopyCodeDialog } from './components/CopyCodeDialog';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { MemberAssessmentView } from './components/MemberAssessmentView';
-import { MemberCompleteView } from './components/MemberCompleteView';
-import { MemberDashboardView } from './components/MemberDashboardView';
 import { MemberLoginView } from './components/MemberLoginView';
 import type { MemberNavKey } from './components/MemberPortalHeader';
-import { MemberProfileView } from './components/MemberProfileView';
-import { MemberRaportView } from './components/MemberRaportView';
-import { MemberRatersView } from './components/MemberRatersView';
 import { AppBootSkeleton } from './components/Skeleton';
 import { Toast, type ToastMessage } from './components/Toast';
 import { useAppearance } from './lib/AppearanceContext';
@@ -123,7 +138,7 @@ export default function App() {
       setBundle(null);
       setActiveAssignment(null);
       setMemberScreen('profile');
-      notify('error', 'Sesi kamu sudah berakhir. Masukkan kode 5 digit lagi untuk lanjut.');
+      notify('error', 'Sesi kamu sudah berakhir. Masukkan kode akses lagi untuk lanjut.');
       return;
     }
     const timer = window.setTimeout(() => {
@@ -132,7 +147,7 @@ export default function App() {
       setBundle(null);
       setActiveAssignment(null);
       setMemberScreen('profile');
-      notify('error', 'Sesi kamu berakhir otomatis. Masuk kembali dengan kode 5 digit ya.');
+      notify('error', 'Sesi kamu berakhir otomatis. Masuk kembali dengan kode akses ya.');
     }, msLeft);
     return () => window.clearTimeout(timer);
   }, [bundle, notify]);
@@ -219,7 +234,9 @@ export default function App() {
       <AppBackground />
       <div className="app-foreground min-h-dvh">
         {route === '/admin' ? (
-          <AdminPortal onBackHome={() => navigate('/')} onNotify={notify} />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <AdminPortal onBackHome={() => navigate('/')} onNotify={notify} />
+          </Suspense>
         ) : restoringSession ? (
           <AppBootSkeleton />
         ) : !bundle ? (
@@ -229,80 +246,93 @@ export default function App() {
             onOpenAdmin={() => navigate('/admin')}
           />
         ) : memberScreen === 'raters' ? (
-          <MemberRatersView
-            period={bundle.period}
-            codeHash={bundle.session.codeHash}
-            memberName={bundle.portal.evaluatorName}
-            peerBadge={
-              bundle.portal.assignments.length > 0
-                ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
-                : undefined
-            }
-            onNavigate={handleMemberNav}
-            onLogout={handleMemberLogout}
-            onNotify={notify}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberRatersView
+              period={bundle.period}
+              codeHash={bundle.session.codeHash}
+              memberName={bundle.portal.evaluatorName}
+              peerBadge={
+                bundle.portal.assignments.length > 0
+                  ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
+                  : undefined
+              }
+              onNavigate={handleMemberNav}
+              onLogout={handleMemberLogout}
+              onNotify={notify}
+            />
+          </Suspense>
         ) : memberScreen === 'raport' ? (
-          <MemberRaportView
-            period={bundle.period}
-            codeHash={bundle.session.codeHash}
-            portal={bundle.portal}
-            submittedCount={bundle.submittedIds.length}
-            peerBadge={
-              bundle.portal.assignments.length > 0
-                ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
-                : undefined
-            }
-            onNavigate={handleMemberNav}
-            onBack={() => setMemberScreen('profile')}
-            onLogout={handleMemberLogout}
-            onNotify={notify}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberRaportView
+              period={bundle.period}
+              codeHash={bundle.session.codeHash}
+              portal={bundle.portal}
+              submittedCount={bundle.submittedIds.length}
+              peerBadge={
+                bundle.portal.assignments.length > 0
+                  ? `${bundle.submittedIds.length}/${bundle.portal.assignments.length}`
+                  : undefined
+              }
+              onNavigate={handleMemberNav}
+              onBack={() => setMemberScreen('profile')}
+              onLogout={handleMemberLogout}
+              onNotify={notify}
+            />
+          </Suspense>
         ) : memberScreen === 'assess' && activeAssignment ? (
-          <MemberAssessmentView
-            period={bundle.period}
-            codeHash={bundle.session.codeHash}
-            portal={bundle.portal}
-            assignment={activeAssignment}
-            alreadySubmitted={submittedSet.has(activeAssignment.assignmentId)}
-            submittedCount={bundle.submittedIds.length}
-            totalCount={bundle.portal.assignments.length}
-            hasNextPending={remainingAfterCurrent}
-            onBack={() => {
-              setActiveAssignment(null);
-              setMemberScreen('dashboard');
-            }}
-            onSubmitted={handleSubmitted}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberAssessmentView
+              period={bundle.period}
+              codeHash={bundle.session.codeHash}
+              portal={bundle.portal}
+              assignment={activeAssignment}
+              alreadySubmitted={submittedSet.has(activeAssignment.assignmentId)}
+              submittedCount={bundle.submittedIds.length}
+              currentSubmittedIds={bundle.submittedIds}
+              totalCount={bundle.portal.assignments.length}
+              hasNextPending={remainingAfterCurrent}
+              onBack={() => {
+                setActiveAssignment(null);
+                setMemberScreen('dashboard');
+              }}
+              onSubmitted={handleSubmitted}
+            />
+          </Suspense>
         ) : memberScreen === 'complete' ? (
-          <MemberCompleteView
-            periodName={bundle.period.name}
-            evaluatorName={bundle.portal.evaluatorName}
-            totalCount={bundle.portal.assignments.length}
-            showRatersMenu={Boolean(bundle.period.allowMemberSeeRaters)}
-            onViewList={() => setMemberScreen('dashboard')}
-            onNavigate={handleMemberNav}
-            onLogout={handleMemberLogout}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberCompleteView
+              periodName={bundle.period.name}
+              evaluatorName={bundle.portal.evaluatorName}
+              totalCount={bundle.portal.assignments.length}
+              showRatersMenu={Boolean(bundle.period.allowMemberSeeRaters)}
+              onViewList={() => setMemberScreen('dashboard')}
+              onNavigate={handleMemberNav}
+              onLogout={handleMemberLogout}
+            />
+          </Suspense>
         ) : memberScreen === 'dashboard' ? (
-          <MemberDashboardView
-            period={bundle.period}
-            portal={bundle.portal}
-            submittedIds={bundle.submittedIds}
-            onSelectAssignment={handleSelectAssignment}
-            onNavigate={handleMemberNav}
-            onBackProfile={() => setMemberScreen('profile')}
-            onLogout={handleMemberLogout}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberDashboardView
+              period={bundle.period}
+              portal={bundle.portal}
+              submittedIds={bundle.submittedIds}
+              onSelectAssignment={handleSelectAssignment}
+              onNavigate={handleMemberNav}
+              onBackProfile={() => setMemberScreen('profile')}
+              onLogout={handleMemberLogout}
+            />
+          </Suspense>
         ) : (
-          <MemberProfileView
-            period={bundle.period}
-            codeHash={bundle.session.codeHash}
-            portal={bundle.portal}
-            submittedCount={bundle.submittedIds.length}
-            onNavigate={handleMemberNav}
-            onLogout={handleMemberLogout}
-          />
+          <Suspense fallback={<AppBootSkeleton />}>
+            <MemberProfileView
+              period={bundle.period}
+              codeHash={bundle.session.codeHash}
+              portal={bundle.portal}
+              submittedCount={bundle.submittedIds.length}
+              onNavigate={handleMemberNav}
+              onLogout={handleMemberLogout}
+            />
+          </Suspense>
         )}
       </div>
 

@@ -1,62 +1,9 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-export const WORKSPACE_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
-
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-const gmailProvider = new GoogleAuthProvider();
-gmailProvider.setCustomParameters({ prompt: 'select_account' });
-WORKSPACE_SCOPES.forEach((scope) => gmailProvider.addScope(scope));
-
-// Strictly in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
-let cachedGmailAccessToken: string | null = null;
-
-onAuthStateChanged(auth, (user) => {
-  if (!user) {
-    cachedGmailAccessToken = null;
-  }
-});
-
-export function getCachedGmailToken(): string | null {
-  return cachedGmailAccessToken;
-}
-
-export function clearCachedGmailToken(): void {
-  cachedGmailAccessToken = null;
-}
-
-export function setCachedGmailToken(token: string | null): void {
-  cachedGmailAccessToken = token;
-}
-
-export async function signInAdminWithGoogle(): Promise<{ accessToken: string | null }> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  return { accessToken: credential?.accessToken ?? null };
-}
-
-export async function connectGmailWithPopup(): Promise<string> {
-  if (auth.currentUser?.email) {
-    gmailProvider.setCustomParameters({
-      prompt: 'select_account',
-      login_hint: auth.currentUser.email,
-    });
-  }
-  const result = await signInWithPopup(auth, gmailProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Gagal mendapatkan izin kirim email dari akun Google.');
-  }
-  cachedGmailAccessToken = credential.accessToken;
-  return cachedGmailAccessToken;
-}
 
 export enum OperationType {
   CREATE = 'create',
@@ -84,6 +31,12 @@ export interface FirestoreErrorInfo {
   };
 }
 
+let authInfoGetter: (() => FirestoreErrorInfo['authInfo']) | null = null;
+
+export function setFirestoreAuthInfoGetter(getter: () => FirestoreErrorInfo['authInfo']): void {
+  authInfoGetter = getter;
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -91,18 +44,7 @@ export function handleFirestoreError(
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
+    authInfo: authInfoGetter ? authInfoGetter() : { providerInfo: [] },
     operationType,
     path,
   };

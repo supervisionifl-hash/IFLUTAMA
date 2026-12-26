@@ -1,6 +1,17 @@
 import { currentTermRaport, periodNameFor } from './termRaport';
 
-export const PRIMARY_ADMIN_EMAIL = 'supervision.ifl@gmail.com';
+export const PRIMARY_ADMIN_EMAILS = [
+  'supervision.ifl@gmail.com',
+  'supervisioniflmalang@gmail.com',
+] as const;
+export const PRIMARY_ADMIN_EMAIL = PRIMARY_ADMIN_EMAILS[0];
+
+export function isPrimaryAdminEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const lower = email.trim().toLowerCase();
+  return PRIMARY_ADMIN_EMAILS.some((admin) => admin.toLowerCase() === lower);
+}
+
 export const DEFAULT_PERIOD_ID = 'periode-1';
 const { startYear, no } = currentTermRaport();
 export const DEFAULT_PERIOD_NAME = periodNameFor(startYear, no);
@@ -81,7 +92,12 @@ export const DEFAULT_QUESTION_ITEMS = [
 export const RELATIONSHIP_OPTIONS = ['Atasan', 'Teman Sebaya', 'Bawahan'] as const;
 
 // Security constraints synchronized with firebase-blueprint.json & firestore.rules
-export const CODE_REGEX = /^[0-9]{5}$/;
+export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+export const CODE_LENGTH = 12;
+export const CODE_REGEX =
+  /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$/;
+export const CODE_NORMALIZED_REGEX = /^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{12}$/;
+export const LEGACY_CODE_REGEX = /^[0-9]{5}$/;
 export const HASH_REGEX = /^[a-f0-9]{64}$/;
 export const ID_REGEX = /^[a-zA-Z0-9_\-]+$/;
 

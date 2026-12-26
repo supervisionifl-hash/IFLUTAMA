@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowLeft, LogOut } from 'lucide-react';
-import { APP_TITLE, PRIMARY_ADMIN_EMAIL } from '../../lib/constants';
+import { APP_TITLE, PRIMARY_ADMIN_EMAILS } from '../../lib/constants';
 import { BrandLogo } from '../BrandLogo';
 
 interface AdminLoginViewProps {
@@ -49,7 +49,7 @@ export function AdminLoginView({
               </h1>
               <p className="mt-2.5 text-[16px] text-[#4A5D75] leading-relaxed">
                 Akun <strong className="text-[#0F2544]">{unauthorizedEmail}</strong> belum terdaftar
-                sebagai pengelola Supervision &amp; Recruitment (HRD). Masuk dengan akun utama ({PRIMARY_ADMIN_EMAIL}).
+                sebagai pengelola Supervision &amp; Recruitment (HRD). Masuk dengan akun utama ({PRIMARY_ADMIN_EMAILS.join(' atau ')}).
               </p>
               <div className="mt-7 space-y-3">
                 <button
@@ -116,7 +116,7 @@ export function AdminLoginView({
               </button>
 
               <p className="mt-5 text-[13px] text-[#52637A] leading-relaxed">
-                Khusus email Supervision &amp; Recruitment (HRD) yang diizinkan. Default: <span className="font-mono">{PRIMARY_ADMIN_EMAIL}</span>
+                Khusus email Supervision &amp; Recruitment (HRD) yang diizinkan. Admin utama: <span className="font-mono">{PRIMARY_ADMIN_EMAILS.join(', ')}</span>
               </p>
             </>
           )}

@@ -15,7 +15,6 @@ import {
   Text,
   View,
 } from '@react-pdf/renderer';
-import JSZip from 'jszip';
 import type { AppearancePdfOptions } from './appearanceService';
 import { DEFAULT_COPY_MAP } from './copyDefaults';
 import { getAllPdfBackdrops, type PdfBackdropVariant } from './pdfBackdrop';
@@ -1471,7 +1470,7 @@ function RaportPdfDocument({
         snapshot.peerScore !== null
           ? snapshot.peerOverridden
             ? 'Nilai evaluasi sejawat telah disesuaikan oleh admin.'
-            : `Rata-rata penilaian anonim dari ${snapshot.peerRaterCount} penilai${
+            : `Rata-rata dari ${snapshot.peerRaterCount} penilai${
                 snapshot.peerExpectedCount > 0 ? ` (dari ${snapshot.peerExpectedCount} penugasan)` : ''
               }.`
           : 'Belum ada penilaian sejawat yang masuk pada periode ini.',
@@ -1831,6 +1830,11 @@ function RaportPdfDocument({
                       <View key={item.meetingId} style={styles.attTr} wrap={false}>
                         <Text style={[styles.attTd, styles.attColMeeting]}>
                           {item.meetingName}
+                          {item.excludedReason === 'before_join'
+                            ? ' (Sebelum bergabung)'
+                            : item.excludedReason === 'excluded'
+                              ? ' (Dikecualikan)'
+                              : ''}
                         </Text>
                         <Text style={[styles.attTd, styles.attColDate]}>
                           {formatMeetingDateShort(item.date)}
@@ -2046,7 +2050,7 @@ function RaportPdfDocument({
 
         {peerMessages.length === 0 ? (
           <View style={styles.emptyBlock}>
-            <Text style={styles.emptyText}>Belum ada pesan anonim dari rekan pada periode ini.</Text>
+            <Text style={styles.emptyText}>Belum ada pesan rekan pada periode ini.</Text>
           </View>
         ) : (
           messageRows.map(([leftMsg, rightMsg], rowIdx) => {
@@ -2061,7 +2065,7 @@ function RaportPdfDocument({
                     >
                       <Text style={styles.msgCircleNum}>{String(leftNum).padStart(2, '0')}</Text>
                     </View>
-                    <Text style={styles.msgMeta}>Pesan Anonim</Text>
+                    <Text style={styles.msgMeta}>Pesan Rekan</Text>
                   </View>
                   <Text style={styles.msgBody}>{leftMsg}</Text>
                 </View>
@@ -2254,6 +2258,7 @@ export async function downloadRaportsZip(params: {
   onProgress?: (done: number, total: number, currentName: string) => void;
 }): Promise<void> {
   const { periodName, snapshots, appearancePdf, pdfCopy, onProgress } = params;
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
 
   for (let i = 0; i < snapshots.length; i++) {

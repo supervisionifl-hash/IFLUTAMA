@@ -24,6 +24,7 @@ export interface Period {
   deadline: string;
   questions: string[];
   questionItems?: QuestionItem[];
+  scaleQuestionIds?: string[];
   openQuestion: string;
   allowMemberSeeRaters?: boolean;
   raterReminderTemplate?: string;
@@ -52,6 +53,7 @@ export interface MeetingAttendanceEntry {
   attendance: number | null;
   activeness: number | null;
   present?: boolean | null;
+  excluded?: boolean;
 }
 
 export interface AttendanceMeeting {
@@ -82,6 +84,8 @@ export interface AttendanceDetailItem {
   attendanceMissingZero: boolean;
   activenessMissingZero: boolean;
   counted: boolean;
+  excluded?: boolean;
+  excludedReason?: 'excluded' | 'before_join' | null;
 }
 
 export interface AttendanceDetailGroup {
@@ -123,6 +127,7 @@ export interface AdminMember {
   whatsapp?: string;
   kategori?: MemberCategory;
   eventIds?: string[];
+  joinDate?: string;
   active: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -202,6 +207,7 @@ export interface AssessmentResponse extends AssessmentScores {
   evaluateeId: string;
   relationship: RelationshipRole;
   codeHash: string;
+  scores?: Record<string, number>;
   answers?: Record<string, number | string>;
   comment: string;
   submittedAt?: Timestamp;
@@ -234,6 +240,7 @@ export interface ParsedMemberRow {
   eventRaw: string;
   eventIds: string[];
   eventNames: string[];
+  joinDate?: string;
   errors: string[];
   warnings: string[];
 }
@@ -324,16 +331,18 @@ export interface RaportAttachment {
   scope?: 'general' | 'department' | 'individual';
 }
 
+export type MissingComponentMode = 'divide_filled' | 'divide_3';
+
 export interface RaportConfig {
   useEqualWeights: boolean;
   weights: RaportWeights;
+  missingComponentMode?: MissingComponentMode;
   gradeThresholds: GradeThreshold[];
   belowThresholdLabel: string;
   kpiDriveUrl: string;
   attendanceDriveUrl: string;
   departmentLinks: Record<string, DepartmentDriveLinks>;
   generalAttachments?: RaportAttachment[];
-  requireOtpForEmailMembers: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -346,10 +355,6 @@ export interface RaportInput {
   activenessScore: number | null;
   peerOverrideScore?: number | null;
   individualAttachments?: RaportAttachment[];
-  manualUnlocked: boolean;
-  otpHash?: string;
-  otpExpiresAt?: number;
-  otpSentAt?: number;
   updatedAt?: Timestamp;
 }
 
@@ -388,6 +393,7 @@ export interface ComputedRaport {
   configuredWeights: RaportWeights;
   normalizedWeights: RaportWeights;
   useEqualWeights: boolean;
+  missingComponentMode?: MissingComponentMode;
   formulaText: string;
   finalScore: number | null;
   grade: string;
@@ -407,11 +413,6 @@ export interface PublishedRaport {
   hasEmail: boolean;
   status: 'published';
   version: number;
-  // Access gate (OTP / manual unlock)
-  otpRequired: boolean;
-  manualUnlocked: boolean;
-  otpHash: string;
-  otpExpiresAt: number;
   // Frozen snapshot values
   kpiScore: number | null;
   kpiMonthly?: Record<string, number | null>;
@@ -432,6 +433,7 @@ export interface PublishedRaport {
   configuredWeights: RaportWeights;
   normalizedWeights: RaportWeights;
   useEqualWeights: boolean;
+  missingComponentMode?: MissingComponentMode;
   incompleteData: boolean;
   missingComponents: string[];
   formulaText: string;

@@ -19,19 +19,30 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
-import { DEFAULT_QUESTION_ITEMS, PRIMARY_ADMIN_EMAIL } from '../../lib/constants';
+import { DEFAULT_QUESTION_ITEMS, isPrimaryAdminEmail, PRIMARY_ADMIN_EMAILS } from '../../lib/constants';
 import {
   clearCachedGmailToken,
   connectGmailWithPopup,
-  formatReadableError,
   getCachedGmailToken,
-} from '../../lib/firebase';
+} from '../../lib/adminAuth';
+import { formatReadableError } from '../../lib/firebase';
+import {
+  clearBulkCheckpoint,
+  readBulkCheckpoint,
+  saveBulkCheckpoint,
+  type BulkJobFailure,
+  type BulkJobProgress,
+  type RegenAllPlanItem,
+} from '../../lib/bulkJobState';
 import {
   addAdminUser,
   clearMemberRatersCache,
   createPeriod,
+  createRegenAllPlan,
   deleteSinglePeriodCompletely,
+  executeLegacyCodeMigration,
   listAdminUsers,
+  previewLegacyCodeMigration,
   regenerateAllMemberCodes,
   regenerateSingleMemberCode,
   removeAdminUser,
@@ -39,6 +50,7 @@ import {
   saveEmailLog,
   syncRaterStatusesForPeriod,
   updatePeriodSettings,
+  type LegacyCodeMigrationItem,
 } from '../../lib/firestoreService';
 import {
   buildInvitationEmail,
@@ -75,6 +87,7 @@ import {
   DEFAULT_RATER_WA_TEMPLATE,
   downloadCsvFile,
   getPeriodQuestionItems,
+  isValidLegacyCode,
 } from '../../lib/utils';
 import { BrandLogo } from '../BrandLogo';
 import { ConfirmModal } from '../ConfirmModal';
@@ -109,7 +122,17 @@ export function AdminSettingsTab({
   onNotify,
 }: AdminSettingsTabProps) {
   const { period, members, assignments, responses, emailLogs } = data;
-  const isPrimary = currentAdminEmail.toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase();
+  const isPrimary = isPrimaryAdminEmail(currentAdminEmail);
+
+  // Legacy 5-digit code migration state
+  const legacyMembers = useMemo(
+    () => members.filter((m) => isValidLegacyCode(m.code)),
+    [members]
+  );
+  const [migrationPlan, setMigrationPlan] = useState<LegacyCodeMigrationItem[] | null>(null);
+  const [migrationBackupDone, setMigrationBackupDone] = useState(false);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationSummary, setMigrationSummary] = useState<string | null>(null);
 
   // Period settings & custom questions form
   const [periodName, setPeriodName] = useState(period.name);
@@ -130,6 +153,27 @@ export function AdminSettingsTab({
   const [confirmRegenAll, setConfirmRegenAll] = useState(false);
   const [regenLoading, setRegenLoading] = useState(false);
   const [regenTarget, setRegenTarget] = useState<AdminMember | null>(null);
+  const [regenProgress, setRegenProgress] = useState<BulkJobProgress | null>(null);
+  const [regenCheckpoint, setRegenCheckpoint] = useState<{
+    plan: RegenAllPlanItem[];
+    completedKeys: string[];
+    failed: BulkJobFailure[];
+  } | null>(() => {
+    const saved = readBulkCheckpoint<RegenAllPlanItem[]>(period.id, 'regen_codes');
+    if (saved && Array.isArray(saved.plan) && saved.plan.length > 0 && saved.completedKeys.length < saved.plan.length) {
+      return { plan: saved.plan, completedKeys: saved.completedKeys, failed: saved.failed };
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    const saved = readBulkCheckpoint<RegenAllPlanItem[]>(period.id, 'regen_codes');
+    if (saved && Array.isArray(saved.plan) && saved.plan.length > 0 && saved.completedKeys.length < saved.plan.length) {
+      setRegenCheckpoint({ plan: saved.plan, completedKeys: saved.completedKeys, failed: saved.failed });
+    } else {
+      setRegenCheckpoint(null);
+    }
+  }, [period.id]);
 
   // Delete single period / Reset everything to 0
   const [confirmDeletePeriod, setConfirmDeletePeriod] = useState(false);
@@ -691,31 +735,177 @@ export function AdminSettingsTab({
     onNotify('success', 'CSV mail merge (nama, email, kode, status_email) berhasil diunduh.');
   };
 
-  const handleRegenAll = async () => {
+  const handleRegenAll = async (resume = false) => {
     setRegenLoading(true);
     try {
-      const nextMembers = await regenerateAllMemberCodes({
+      const saved = resume ? regenCheckpoint : null;
+      const plan =
+        saved && saved.plan.length > 0
+          ? saved.plan
+          : await createRegenAllPlan(period.id, members);
+      const skipKeys = saved ? new Set(saved.completedKeys) : new Set<string>();
+
+      setRegenProgress({
+        done: skipKeys.size,
+        total: plan.length,
+        succeeded: 0,
+        skipped: skipKeys.size,
+        failed: 0,
+        phase: 'Mengganti kode akses',
+      });
+
+      const result = await regenerateAllMemberCodes({
         periodId: period.id,
         allMembers: members,
         allAssignments: assignments,
         allResponses: responses,
+        plan,
+        skipKeys,
+        onProgress: (p) => setRegenProgress(p),
+        onChunkDone: (completedKeys, failed) => {
+          saveBulkCheckpoint<RegenAllPlanItem[]>({
+            periodId: period.id,
+            jobType: 'regen_codes',
+            fingerprint: `${period.id}_${plan.length}`,
+            total: plan.length,
+            completedKeys,
+            failed,
+            plan,
+          });
+          setRegenCheckpoint({ plan, completedKeys, failed });
+        },
       });
       clearMemberRatersCache();
       setConfirmRegenAll(false);
       if (onPatchData) {
-        onPatchData((prev) => ({
-          ...prev,
-          members: nextMembers,
-          emailLogs: {},
-        }));
+        onPatchData((prev) => {
+          const nextLogs = { ...prev.emailLogs };
+          for (const key of result.completedKeys) {
+            delete nextLogs[key];
+          }
+          return {
+            ...prev,
+            members: result.nextMembers,
+            emailLogs: nextLogs,
+          };
+        });
       } else {
         await onRefresh();
       }
-      onNotify('success', 'Seluruh kode akses 5 digit berhasil dibuat ulang & status email direset.');
+      if (result.failed.length > 0) {
+        onNotify(
+          'error',
+          `${result.failed.length} anggota gagal diganti kodenya. Klik "Lanjutkan" untuk menyelesaikan sisa tanpa mengganti ulang yang sudah berhasil.`
+        );
+      } else {
+        clearBulkCheckpoint(period.id, 'regen_codes');
+        setRegenCheckpoint(null);
+        const extraMoved =
+          result.movedRaports > 0 ? ` (${result.movedRaports} raport terbit ikut dipindahkan)` : '';
+        onNotify(
+          'success',
+          `Seluruh kode akses 12 karakter berhasil dibuat ulang${extraMoved} & status email direset.`
+        );
+      }
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
       setRegenLoading(false);
+      setRegenProgress(null);
+    }
+  };
+
+  const handleClearRegenCheckpoint = () => {
+    clearBulkCheckpoint(period.id, 'regen_codes');
+    setRegenCheckpoint(null);
+    onNotify('success', 'Rencana lanjutan ganti kode dibersihkan.');
+  };
+
+  const handlePreviewLegacyMigration = async () => {
+    setMigrationSummary(null);
+    setMigrationBackupDone(false);
+    setMigrationBusy(true);
+    try {
+      const plan = await previewLegacyCodeMigration(period.id, members);
+      setMigrationPlan(plan);
+      if (plan.length === 0) {
+        onNotify('success', 'Semua anggota sudah memakai kode format XXXX-XXXX-XXXX.');
+      }
+    } catch (err) {
+      onNotify('error', formatReadableError(err));
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+
+  const handleDownloadMigrationBackup = () => {
+    if (!migrationPlan) return;
+    const backup = {
+      exportedAt: new Date().toISOString(),
+      periodId: period.id,
+      periodName: period.name,
+      members,
+      assignments,
+      responses,
+      migrationPlan: migrationPlan.map(({ memberId, name, email, oldCode, newCode }) => ({
+        memberId,
+        name,
+        email,
+        oldCode,
+        newCode,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `CADANGAN-migrasi-kode-${period.id}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMigrationBackupDone(true);
+    onNotify('success', 'Cadangan JSON berhasil diunduh. Tombol Jalankan Migrasi sekarang aktif.');
+  };
+
+  const handleExecuteLegacyMigration = async () => {
+    if (!migrationPlan || migrationPlan.length === 0 || !migrationBackupDone) return;
+    setMigrationBusy(true);
+    try {
+      const result = await executeLegacyCodeMigration({
+        periodId: period.id,
+        allMembers: members,
+        allAssignments: assignments,
+        allResponses: responses,
+        plan: migrationPlan,
+      });
+      clearMemberRatersCache();
+      if (onPatchData) {
+        onPatchData((prev) => {
+          const nextLogs = { ...prev.emailLogs };
+          for (const item of result.migrated) {
+            delete nextLogs[item.memberId];
+          }
+          return {
+            ...prev,
+            members: result.nextMembers,
+            emailLogs: nextLogs,
+          };
+        });
+      } else {
+        await onRefresh();
+      }
+      const msg = `${result.migrated.length} kode lama berhasil dimigrasi ke XXXX-XXXX-XXXX${
+        result.movedRaports > 0 ? ` (${result.movedRaports} raport terbit ikut dipindahkan)` : ''
+      }. Status email mereka direset agar Anda dapat mengirim ulang email kode baru.`;
+      setMigrationSummary(msg);
+      setMigrationPlan(null);
+      setMigrationBackupDone(false);
+      onNotify('success', msg);
+    } catch (err) {
+      onNotify('error', formatReadableError(err));
+    } finally {
+      setMigrationBusy(false);
     }
   };
 
@@ -901,10 +1091,10 @@ export function AdminSettingsTab({
           <div className="max-w-2xl">
             <h3 className="text-base font-bold text-[#0F2544] flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-[#0D9488]" />
-              <span>Kode Akses 5 Digit &amp; Kirim Email (Gmail)</span>
+              <span>Kode Akses (XXXX-XXXX-XXXX) &amp; Kirim Email (Gmail)</span>
             </h3>
             <p className="mt-1 text-xs sm:text-sm text-[#4A607A] leading-relaxed">
-              Kirim undangan berisi kode unik 5 digit langsung lewat akun Gmail Anda (satuan maupun
+              Kirim undangan berisi kode akses acak 12 karakter langsung lewat akun Gmail Anda (satuan maupun
               kirim semua sekaligus, maks. {MAX_EMAILS_PER_RUN} per klik). Anggota tanpa email valid
               akan otomatis ditandai <em>tidak terkirim</em> agar bisa dikirim manual lewat WhatsApp.
             </p>
@@ -929,6 +1119,92 @@ export function AdminSettingsTab({
             )}
           </div>
         </div>
+
+        {(legacyMembers.length > 0 || migrationSummary) && (
+          <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-[#92400E]">
+                  Migrasi Kode Lama (5 digit → XXXX-XXXX-XXXX)
+                </h4>
+                {legacyMembers.length > 0 ? (
+                  <p className="mt-1 text-xs text-[#78350F] leading-relaxed">
+                    Ditemukan <strong>{legacyMembers.length} anggota</strong> yang masih memakai kode 5 digit lama.
+                    Unduh cadangan JSON terlebih dahulu sebelum menjalankan migrasi. Raport terbit ikut dipindahkan ke hash baru, dan seluruh jawaban tetap aman.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-[#0F766E] font-medium leading-relaxed">
+                    {migrationSummary}
+                  </p>
+                )}
+              </div>
+              {legacyMembers.length > 0 && !migrationPlan && (
+                <button
+                  type="button"
+                  disabled={migrationBusy}
+                  onClick={handlePreviewLegacyMigration}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[#92400E] hover:bg-[#78350F] text-white text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  {migrationBusy ? 'Menyiapkan...' : 'Buat Pratinjau Migrasi'}
+                </button>
+              )}
+            </div>
+
+            {migrationPlan && migrationPlan.length > 0 && (
+              <div className="space-y-3 pt-2 border-t border-[#FDE68A]">
+                <div className="max-h-56 overflow-y-auto rounded-lg border border-[#FDE68A] bg-white">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#FEF3C7] text-[#92400E] sticky top-0">
+                      <tr>
+                        <th className="py-2 px-3">Nama</th>
+                        <th className="py-2 px-3">Kode Lama</th>
+                        <th className="py-2 px-3">Kode Baru</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#FEF3C7]">
+                      {migrationPlan.map((item) => (
+                        <tr key={item.memberId}>
+                          <td className="py-1.5 px-3 text-[#0F2544] font-medium">{item.name}</td>
+                          <td className="py-1.5 px-3 font-mono text-[#64748B]">{item.oldCode}</td>
+                          <td className="py-1.5 px-3 font-mono font-semibold text-[#0B6B63]">{item.newCode}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadMigrationBackup}
+                    className="min-h-[38px] px-3.5 rounded-xl border border-[#0F2544] bg-white hover:bg-[#F8FAFC] text-[#0F2544] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{migrationBackupDone ? 'Cadangan JSON Terunduh' : '1. Unduh Cadangan JSON'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!migrationBackupDone || migrationBusy}
+                    onClick={handleExecuteLegacyMigration}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {migrationBusy ? 'Memigrasikan...' : `2. Jalankan Migrasi (${migrationPlan.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={migrationBusy}
+                    onClick={() => {
+                      setMigrationPlan(null);
+                      setMigrationBackupDone(false);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl text-xs font-semibold text-[#78350F] hover:bg-[#FEF3C7] cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Form URL & Template Preview Row */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl p-4">
@@ -1017,6 +1293,61 @@ export function AdminSettingsTab({
             </button>
           </div>
         </div>
+
+        {(regenProgress || regenCheckpoint) && (
+          <div className={`p-3.5 rounded-xl border text-xs space-y-2 ${regenCheckpoint?.failed.length ? 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]' : 'bg-[#F0FDFA] border-[#99F6E4] text-[#0F766E]'}`}>
+            {regenProgress ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between font-semibold tabular-nums">
+                  <span>{regenProgress.phase}...</span>
+                  <span>{regenProgress.done}/{regenProgress.total}</span>
+                </div>
+                <div className="h-2 rounded-full bg-[#CCFBF1] overflow-hidden">
+                  <div
+                    className="h-full bg-[#0D9488] transition-all"
+                    style={{ width: `${regenProgress.total > 0 ? Math.min(100, Math.round((regenProgress.done / regenProgress.total) * 100)) : 0}%` }}
+                  />
+                </div>
+              </div>
+            ) : regenCheckpoint ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    Ganti kode massal belum selesai ({regenCheckpoint.completedKeys.length}/{regenCheckpoint.plan.length} selesai
+                    {regenCheckpoint.failed.length > 0 ? `, ${regenCheckpoint.failed.length} gagal` : ''}).
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={regenLoading}
+                      onClick={() => handleRegenAll(true)}
+                      className="min-h-[32px] px-3 rounded-lg bg-[#0F2544] hover:bg-[#17345D] text-white font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Lanjutkan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={regenLoading}
+                      onClick={handleClearRegenCheckpoint}
+                      className="min-h-[32px] px-3 rounded-lg border border-current/30 bg-white/80 font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Batalkan Sisa
+                    </button>
+                  </div>
+                </div>
+                {regenCheckpoint.failed.length > 0 && (
+                  <ul className="max-h-28 overflow-y-auto list-disc pl-4 space-y-0.5">
+                    {regenCheckpoint.failed.map((f) => (
+                      <li key={f.id}>
+                        <strong>{f.label}:</strong> {f.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : null}
+          </div>
+        )}
 
         {/* Members Table with 1-by-1 Send */}
         {members.length === 0 ? (
@@ -1351,7 +1682,7 @@ export function AdminSettingsTab({
               checked={cloneMembers}
               onChange={(e) => setCloneMembers(e.target.checked)}
             />
-            <span>Salin daftar anggota dari {period.name} (kode akses 5 digit dibuat baru secara acak)</span>
+            <span>Salin daftar anggota dan event Program/Projek dari {period.name} (kode akses baru dibuat acak)</span>
           </label>
         )}
       </form>
@@ -1777,7 +2108,7 @@ export function AdminSettingsTab({
           <div>
             <h3 className="text-base font-bold text-[#0F2544]">Daftar Email Supervision &amp; Recruitment (HRD)</h3>
             <p className="mt-1 text-xs text-[#4A607A]">
-              Akun utama: <span className="font-mono font-semibold">{PRIMARY_ADMIN_EMAIL}</span>
+              Akun utama: <span className="font-mono font-semibold">{PRIMARY_ADMIN_EMAILS.join(', ')}</span>
             </p>
           </div>
         </div>
@@ -1882,11 +2213,11 @@ export function AdminSettingsTab({
       <ConfirmModal
         open={confirmRegenAll}
         title="Buat Ulang Semua Kode Akses?"
-        description="Seluruh anggota akan mendapatkan kode acak 5 digit baru dan status email akan direset agar Anda dapat mengirim kode baru. Penilaian yang sudah terkirim tetap aman tersimpan."
+        description="Seluruh anggota akan mendapatkan kode akses acak 12 karakter (XXXX-XXXX-XXXX) baru dan status email akan direset agar Anda dapat mengirim kode baru. Penilaian yang sudah terkirim tetap aman tersimpan."
         confirmLabel="Ya, Buat Ulang Semua"
         danger
         loading={regenLoading}
-        onConfirm={handleRegenAll}
+        onConfirm={() => handleRegenAll(false)}
         onCancel={() => setConfirmRegenAll(false)}
       />
 

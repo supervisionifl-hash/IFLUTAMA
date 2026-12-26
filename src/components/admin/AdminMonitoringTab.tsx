@@ -3,9 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   clearCachedGmailToken,
   connectGmailWithPopup,
-  formatReadableError,
   getCachedGmailToken,
-} from '../../lib/firebase';
+} from '../../lib/adminAuth';
+import { formatReadableError } from '../../lib/firebase';
 import {
   GmailAuthExpiredError,
   isValidRecipientEmail,

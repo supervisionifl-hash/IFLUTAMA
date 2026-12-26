@@ -24,7 +24,8 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { DEFAULT_PERIOD_NAME } from '../../lib/constants';
 import { useCopy } from '../../lib/CopyContext';
-import { auth, formatReadableError, signInAdminWithGoogle } from '../../lib/firebase';
+import { auth, signInAdminWithGoogle } from '../../lib/adminAuth';
+import { formatReadableError } from '../../lib/firebase';
 import {
   checkEmailIsAdmin,
   createPeriod,

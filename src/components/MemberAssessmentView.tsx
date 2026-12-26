@@ -34,6 +34,7 @@ interface MemberAssessmentViewProps {
   assignment: PortalAssignmentItem;
   alreadySubmitted: boolean;
   submittedCount: number;
+  currentSubmittedIds: string[];
   totalCount: number;
   hasNextPending: boolean;
   onBack: () => void;
@@ -48,6 +49,7 @@ export function MemberAssessmentView({
   assignment,
   alreadySubmitted,
   submittedCount,
+  currentSubmittedIds,
   totalCount,
   hasNextPending,
   onBack,
@@ -200,6 +202,13 @@ export function MemberAssessmentView({
     setError(null);
 
     try {
+      const scaleItems = questionItems.filter((q) => q.type === 'scale');
+      const scaleQuestionIds = scaleItems.map((q) => q.id);
+      const scores: Record<string, number> = {};
+      for (const item of scaleItems) {
+        const val = answers[item.id];
+        scores[item.id] = Math.trunc(Number(val));
+      }
       const firstTextItem = questionItems.find((q) => q.type === 'text');
       const primaryComment = firstTextItem ? String(answers[firstTextItem.id] ?? '').trim() : '';
 
@@ -208,8 +217,10 @@ export function MemberAssessmentView({
         codeHash,
         portal,
         assignment,
-        answers,
+        scaleQuestionIds,
+        scores,
         comment: primaryComment,
+        currentSubmittedIds,
       });
 
       deleteDraft(period.id, codeHash, assignment.assignmentId);

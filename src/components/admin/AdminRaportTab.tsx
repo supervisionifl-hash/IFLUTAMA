@@ -30,15 +30,9 @@ import { ContentCardSkeleton } from '../Skeleton';
 import {
   clearCachedGmailToken,
   connectGmailWithPopup,
-  formatReadableError,
   getCachedGmailToken,
-} from '../../lib/firebase';
-import { GmailAuthExpiredError, sendRaportOtpViaGmail } from '../../lib/gmailService';
-import {
-  downloadRaportsZip,
-  downloadSingleRaportPdf,
-  generateRaportPdfBlob,
-} from '../../lib/raportPdf';
+} from '../../lib/adminAuth';
+import { formatReadableError } from '../../lib/firebase';
 import {
   computeDirmanRecap,
   computeEventRecaps,
@@ -47,6 +41,7 @@ import {
   getMeetingEffectiveLabel,
   getMemberCategory,
   getMemberEventIds,
+  getUnfilledMandatoryMeetings,
   hasCompletedMeetings,
   MEMBER_CATEGORY_LABELS,
   sortEvents,
@@ -61,9 +56,7 @@ import {
   loadAttendanceMeetings,
   publishRaportSnapshots,
   saveRaportConfig,
-  saveRaportOtpHash,
   saveSingleRaportInput,
-  setRaportManualUnlock,
   syncBrandingToPublishedRaports,
   unpublishRaportSnapshot,
 } from '../../lib/raportService';
@@ -74,7 +67,6 @@ import {
   DEFAULT_RAPORT_CONFIG,
   formatRaportScore,
   formatWeightPct,
-  generate6DigitOtp,
   hasUnpublishedRaportChanges,
   isValidHttpUrl,
   parseAndValidateKpiCsv,
@@ -102,7 +94,6 @@ import type {
   RaportInput,
 } from '../../lib/types';
 import { downloadCsvFile } from '../../lib/utils';
-import { ConfirmModal } from '../ConfirmModal';
 import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
 
 interface AdminRaportTabProps {
@@ -148,7 +139,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   const [editActiveness, setEditActiveness] = useState('');
   const [editPeerOverride, setEditPeerOverride] = useState('');
   const [editIndividualAttachments, setEditIndividualAttachments] = useState<RaportAttachment[]>([]);
-  const [editManualUnlocked, setEditManualUnlocked] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [editInitialSnapshot, setEditInitialSnapshot] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
@@ -163,7 +153,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       act: editActiveness,
       peer: editPeerOverride,
       atts: editIndividualAttachments,
-      unlock: editManualUnlocked,
     });
     return current !== editInitialSnapshot;
   }, [
@@ -175,7 +164,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     editActiveness,
     editPeerOverride,
     editIndividualAttachments,
-    editManualUnlocked,
     editInitialSnapshot,
   ]);
 
@@ -202,10 +190,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   const [pdfPreviewTitle, setPdfPreviewTitle] = useState('');
   const [busyPdfMemberId, setBusyPdfMemberId] = useState<string | null>(null);
   const [zipProgress, setZipProgress] = useState<string | null>(null);
-
-  // OTP sending
-  const [sendingOtpId, setSendingOtpId] = useState<string | null>(null);
-  const [appUrl, setAppUrl] = useState(() => window.location.origin);
 
   const reloadAll = useCallback(
     async (silent = false) => {
@@ -284,6 +268,28 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     }
     return { total: computedList.length, published, draft, incomplete };
   }, [computedList, publishedMap]);
+
+  const unfilledMandatory = useMemo(
+    () => getUnfilledMandatoryMeetings({ members, meetings: sortedMeetings }),
+    [members, sortedMeetings]
+  );
+
+  const unfilledByMemberId = useMemo(() => {
+    const map = new Map<string, typeof unfilledMandatory>();
+    for (const item of unfilledMandatory) {
+      const list = map.get(item.memberId) ?? [];
+      list.push(item);
+      map.set(item.memberId, list);
+    }
+    return map;
+  }, [unfilledMandatory]);
+
+  const incompleteMembers = useMemo(
+    () => computedList.filter((c) => c.incompleteData),
+    [computedList]
+  );
+
+  const currentMissingMode = config.missingComponentMode === 'divide_3' ? 'divide_3' : 'divide_filled';
 
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -367,8 +373,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     const atts = Array.isArray(inp?.individualAttachments)
       ? inp.individualAttachments.map((a) => ({ ...a }))
       : [];
-    const unlock = Boolean(inp?.manualUnlocked);
-
     setEditError(null);
     setEditMemberId(c.member.id);
     setEditKpi(kpi);
@@ -378,9 +382,8 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     setEditActiveness(act);
     setEditPeerOverride(peer);
     setEditIndividualAttachments(atts);
-    setEditManualUnlocked(unlock);
     setEditInitialSnapshot(
-      JSON.stringify({ kpi, kpiMonthly: monthlyMap, note, att, act, peer, atts, unlock })
+      JSON.stringify({ kpi, kpiMonthly: monthlyMap, note, att, act, peer, atts })
     );
   };
 
@@ -423,10 +426,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
         activenessScore: tryParse(editActiveness),
         peerOverrideScore: tryParse(editPeerOverride),
         individualAttachments: editIndividualAttachments,
-        manualUnlocked: editManualUnlocked,
-        otpHash: prev?.otpHash ?? '',
-        otpExpiresAt: prev?.otpExpiresAt ?? 0,
-        otpSentAt: prev?.otpSentAt ?? 0,
       },
       assignments,
       responses,
@@ -443,10 +442,8 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     editActiveness,
     editPeerOverride,
     editIndividualAttachments,
-    editManualUnlocked,
     members,
     period,
-    inputs,
     assignments,
     responses,
     config,
@@ -535,10 +532,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
         activenessScore: actRes.val,
         peerOverrideScore: peerRes.val,
         individualAttachments: cleanedAttachments,
-        manualUnlocked: editManualUnlocked,
-        otpHash: prev?.otpHash ?? '',
-        otpExpiresAt: prev?.otpExpiresAt ?? 0,
-        otpSentAt: prev?.otpSentAt ?? 0,
       };
       const savedInput = await saveSingleRaportInput(period.id, nextInput);
 
@@ -566,7 +559,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
           branding,
           existing: publishedMap[editMemberId],
           publishedBy: currentAdminEmail,
-          manualUnlocked: editManualUnlocked,
         });
         await publishRaportSnapshots(period.id, [snap]);
         setPublishedMap((prevMap) => ({
@@ -605,7 +597,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
           branding,
           existing: publishedMap[computed.member.id],
           publishedBy: currentAdminEmail,
-          manualUnlocked: Boolean(inputs[computed.member.id]?.manualUnlocked),
         })
       );
       await publishRaportSnapshots(period.id, snapshots);
@@ -632,75 +623,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       onNotify('success', `Penerbitan raport "${c.member.name}" dibatalkan (kembali ke Draf).`);
     } catch (err) {
       onNotify('error', formatReadableError(err));
-    }
-  };
-
-  const handleToggleManualUnlock = async (c: ComputedRaport) => {
-    const current = Boolean(inputs[c.member.id]?.manualUnlocked);
-    try {
-      await setRaportManualUnlock({
-        periodId: period.id,
-        memberId: c.member.id,
-        codeHash: c.member.codeHash,
-        manualUnlocked: !current,
-        existingInput: inputs[c.member.id],
-        hasPublishedSnapshot: Boolean(publishedMap[c.member.id]),
-      });
-      await reloadAll(true);
-      onNotify(
-        'success',
-        !current
-          ? `Akses raport "${c.member.name}" dibuka manual (tanpa perlu OTP).`
-          : `Akses manual raport "${c.member.name}" dikunci kembali.`
-      );
-    } catch (err) {
-      onNotify('error', formatReadableError(err));
-    }
-  };
-
-  // --- Send OTP email via Admin Gmail ---
-  const handleSendOtp = async (c: ComputedRaport) => {
-    const email = c.member.email?.trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      onNotify('error', `${c.member.name} belum punya email valid. Gunakan tombol "Buka Manual".`);
-      return;
-    }
-    let token = getCachedGmailToken();
-    if (!token) {
-      try {
-        token = await connectGmailWithPopup();
-      } catch (err) {
-        onNotify('error', formatReadableError(err));
-        return;
-      }
-    }
-    setSendingOtpId(c.member.id);
-    try {
-      const otp = generate6DigitOtp();
-      await sendRaportOtpViaGmail({
-        accessToken: token,
-        member: c.member,
-        periodName: period.name,
-        otp,
-        appUrl: appUrl.trim() || window.location.origin,
-      });
-      await saveRaportOtpHash({
-        periodId: period.id,
-        memberId: c.member.id,
-        codeHash: c.member.codeHash,
-        otp,
-        existingInput: inputs[c.member.id],
-        hasPublishedSnapshot: Boolean(publishedMap[c.member.id]),
-      });
-      await reloadAll(true);
-      onNotify('success', `Kode OTP berhasil dikirim ke ${email}.`);
-    } catch (err) {
-      if (err instanceof GmailAuthExpiredError) {
-        clearCachedGmailToken();
-      }
-      onNotify('error', formatReadableError(err));
-    } finally {
-      setSendingOtpId(null);
     }
   };
 
@@ -736,7 +658,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
         config,
         branding,
         publishedBy: currentAdminEmail,
-        manualUnlocked: Boolean(inputs[c.member.id]?.manualUnlocked),
       }),
       version: 0,
     };
@@ -746,7 +667,10 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     setBusyPdfMemberId(c.member.id);
     try {
       const snap = getSnapshotForPdf(c);
-      const appearancePdf = await buildAppearancePdfOptions(appearanceConfig, appearancePhotos);
+      const [appearancePdf, { generateRaportPdfBlob }] = await Promise.all([
+        buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
+        import('../../lib/raportPdf'),
+      ]);
       const blob = await generateRaportPdfBlob(snap, appearancePdf, getPdfCopySubset(copy));
       if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
       setPdfPreviewUrl(URL.createObjectURL(blob));
@@ -761,7 +685,10 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
   const handleDownloadPdf = async (c: ComputedRaport) => {
     setBusyPdfMemberId(c.member.id);
     try {
-      const appearancePdf = await buildAppearancePdfOptions(appearanceConfig, appearancePhotos);
+      const [appearancePdf, { downloadSingleRaportPdf }] = await Promise.all([
+        buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
+        import('../../lib/raportPdf'),
+      ]);
       await downloadSingleRaportPdf(getSnapshotForPdf(c), appearancePdf, getPdfCopySubset(copy));
       onNotify('success', `Raport PDF untuk ${c.member.name} berhasil diunduh.`);
     } catch (err) {
@@ -776,7 +703,10 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     const targets = computedList.map((c) => getSnapshotForPdf(c));
     setZipProgress(`Menyiapkan 0 / ${targets.length}...`);
     try {
-      const appearancePdf = await buildAppearancePdfOptions(appearanceConfig, appearancePhotos);
+      const [appearancePdf, { downloadRaportsZip }] = await Promise.all([
+        buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
+        import('../../lib/raportPdf'),
+      ]);
       await downloadRaportsZip({
         periodName: period.name,
         snapshots: targets,
@@ -938,7 +868,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
     }
   };
 
-  // --- Save Config (weights, grades, OTP) ---
+  // --- Save Config (weights, grades) ---
   const handleSaveConfig = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!weightSumValid) {
@@ -950,16 +880,16 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       await saveRaportConfig(period.id, {
         useEqualWeights: config.useEqualWeights,
         weights: config.weights,
+        missingComponentMode: currentMissingMode,
         gradeThresholds: [...config.gradeThresholds].sort((a, b) => b.min - a.min),
         belowThresholdLabel: config.belowThresholdLabel,
         kpiDriveUrl: config.kpiDriveUrl,
         attendanceDriveUrl: config.attendanceDriveUrl,
         departmentLinks: config.departmentLinks,
         generalAttachments: config.generalAttachments ?? [],
-        requireOtpForEmailMembers: config.requireOtpForEmailMembers,
       });
       await reloadAll(true);
-      onNotify('success', 'Pengaturan bobot, grade, dan OTP berhasil disimpan.');
+      onNotify('success', 'Pengaturan bobot dan grade berhasil disimpan.');
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
@@ -1007,13 +937,13 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
       await saveRaportConfig(period.id, {
         useEqualWeights: config.useEqualWeights,
         weights: config.weights,
+        missingComponentMode: currentMissingMode,
         gradeThresholds: [...config.gradeThresholds].sort((a, b) => b.min - a.min),
         belowThresholdLabel: config.belowThresholdLabel,
         kpiDriveUrl: config.kpiDriveUrl,
         attendanceDriveUrl: config.attendanceDriveUrl,
         departmentLinks: config.departmentLinks,
         generalAttachments: cleanedGeneral,
-        requireOtpForEmailMembers: config.requireOtpForEmailMembers,
       });
       await reloadAll(true);
       onNotify('success', 'Tautan dan daftar lampiran umum berhasil disimpan.');
@@ -1058,7 +988,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
             { key: 'rekap', label: `Rekap & Terbit (${members.length})` },
             { key: 'pertemuan', label: `Pertemuan (${sortedMeetings.length})` },
             { key: 'import', label: 'Impor CSV KPI' },
-            { key: 'config', label: 'Aturan Nilai & Kode OTP' },
+            { key: 'config', label: 'Aturan Nilai & Bobot' },
             { key: 'links', label: 'Lampiran' },
           ] as const
         ).map((t) => (
@@ -1303,12 +1233,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                   <tbody className="divide-y divide-[#EDF2F7]">
                     {filteredList.map((c) => {
                       const pub = publishedMap[c.member.id];
-                      const inp = inputs[c.member.id];
                       const hasChanges = hasUnpublishedRaportChanges(c, pub);
-                      const hasEmail = Boolean(
-                        c.member.email?.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.member.email.trim())
-                      );
-                      const isManual = Boolean(inp?.manualUnlocked || pub?.manualUnlocked);
                       const isBusyPdf = busyPdfMemberId === c.member.id;
 
                       return (
@@ -1409,17 +1334,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                                 <span>Data belum lengkap</span>
                               </span>
                             )}
-                            {config.requireOtpForEmailMembers && pub && (
-                              <span className="block text-[10px] text-[#64748B] mt-0.5">
-                                {isManual
-                                  ? 'Dibuka manual'
-                                  : hasEmail
-                                    ? pub.otpHash
-                                      ? 'OTP terkirim'
-                                      : 'Perlu OTP'
-                                    : 'Tanpa email'}
-                              </span>
-                            )}
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
@@ -1452,28 +1366,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                               </button>
                               {pub ? (
                                 <>
-                                  {config.requireOtpForEmailMembers && hasEmail && !isManual && (
-                                    <button
-                                      type="button"
-                                      disabled={sendingOtpId === c.member.id}
-                                      onClick={() => handleSendOtp(c)}
-                                      className="min-h-[30px] px-2 rounded-lg bg-[#0F2544] hover:bg-[#17345D] text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                      title="Kirim kode OTP ke email anggota"
-                                    >
-                                      <Mail className="w-3 h-3" />
-                                      <span>{sendingOtpId === c.member.id ? '...' : 'OTP'}</span>
-                                    </button>
-                                  )}
-                                  {config.requireOtpForEmailMembers && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleManualUnlock(c)}
-                                      className="min-h-[30px] px-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#334E68] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                      title={isManual ? 'Kunci akses manual' : 'Buka akses manual tanpa OTP'}
-                                    >
-                                      {isManual ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleUnpublish(c)}
@@ -1487,8 +1379,11 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                                   type="button"
                                   disabled={publishing}
                                   onClick={() => {
-                                    if (c.incompleteData) setConfirmPublishTarget(c);
-                                    else executePublishList([c]);
+                                    if (c.incompleteData || unfilledByMemberId.has(c.member.id)) {
+                                      setConfirmPublishTarget(c);
+                                    } else {
+                                      executePublishList([c]);
+                                    }
                                   }}
                                   className="min-h-[30px] px-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
                                 >
@@ -1700,7 +1595,7 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
         </div>
       )}
 
-      {/* === SUB TAB 3: BOBOT, GRADE & OTP === */}
+      {/* === SUB TAB 3: BOBOT & GRADE === */}
       {subTab === 'config' && (
         <form noValidate onSubmit={handleSaveConfig} className="space-y-6">
           {/* Weights */}
@@ -1709,7 +1604,9 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
               <div>
                 <h3 className="text-base font-bold text-[#0F2544]">Bobot Komponen Nilai Akhir</h3>
                 <p className="mt-0.5 text-xs text-[#64748B]">
-                  Komponen tanpa data tidak pernah dihitung 0 — bobot dinormalisasi otomatis dari komponen yang tersedia.
+                  {currentMissingMode === 'divide_3'
+                    ? 'Komponen kosong dihitung 0 dengan bobot asli (tidak dibagi ulang).'
+                    : 'Komponen kosong dilewati dan bobot dibagi sesuai komponen yang terisi.'}
                 </p>
               </div>
               <button
@@ -1787,6 +1684,58 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                 </div>
               </div>
             )}
+
+            <div className="pt-4 border-t border-[#E2E8F0] space-y-2.5">
+              <p className="text-sm font-semibold text-[#0F2544]">Aturan Komponen yang Kosong (per periode)</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs sm:text-sm cursor-pointer transition-colors ${
+                    currentMissingMode === 'divide_filled'
+                      ? 'border-[#0D9488] bg-[#ECFDF9] text-[#0F2544]'
+                      : 'border-[#CBD5E1] bg-white text-[#4A607A] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="missing-component-mode"
+                    checked={currentMissingMode === 'divide_filled'}
+                    onChange={() =>
+                      setConfig((prev) => ({ ...prev, missingComponentMode: 'divide_filled' }))
+                    }
+                    className="mt-0.5 accent-[#0D9488]"
+                  />
+                  <span>
+                    <strong className="block text-[#0F2544]">Dibagi sesuai yang terisi</strong>
+                    <span className="text-xs text-[#4A607A]">
+                      Bawaan. Komponen kosong dilewati, bobot dibagi ulang di antara yang ada.
+                    </span>
+                  </span>
+                </label>
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs sm:text-sm cursor-pointer transition-colors ${
+                    currentMissingMode === 'divide_3'
+                      ? 'border-[#0D9488] bg-[#ECFDF9] text-[#0F2544]'
+                      : 'border-[#CBD5E1] bg-white text-[#4A607A] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="missing-component-mode"
+                    checked={currentMissingMode === 'divide_3'}
+                    onChange={() =>
+                      setConfig((prev) => ({ ...prev, missingComponentMode: 'divide_3' }))
+                    }
+                    className="mt-0.5 accent-[#0D9488]"
+                  />
+                  <span>
+                    <strong className="block text-[#0F2544]">Tetap dibagi 3</strong>
+                    <span className="text-xs text-[#4A607A]">
+                      Komponen kosong dihitung 0. Jika bobot kustom, pakai bobot asli tanpa dibagi ulang.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
           </section>
 
           {/* Grade Thresholds */}
@@ -1868,43 +1817,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
                 <div className="w-9" />
               </div>
             </div>
-          </section>
-
-          {/* OTP Gate Setting */}
-          <section className="bg-white border border-[#DCE3EC] rounded-2xl p-5 sm:p-6 space-y-3">
-            <h3 className="text-base font-bold text-[#0F2544] flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#0D9488]" />
-              <span>Verifikasi OTP Email Saat Membuka Raport</span>
-            </h3>
-            <label className="inline-flex items-start gap-2.5 text-sm text-[#0F2544] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.requireOtpForEmailMembers}
-                onChange={(e) =>
-                  setConfig((prev) => ({ ...prev, requireOtpForEmailMembers: e.target.checked }))
-                }
-                className="mt-1 rounded border-[#CBD5E1] text-[#0D9488]"
-              />
-              <span>
-                Wajibkan kode OTP 6 digit untuk anggota yang memiliki email terdaftar (anggota tanpa email tetap dibukakan manual oleh admin).
-              </span>
-            </label>
-            <div className="pt-2 max-w-md">
-              <label className="block text-xs font-semibold text-[#334E68] mb-1">
-                Tautan Aplikasi pada Email OTP
-              </label>
-              <input
-                type="url"
-                value={appUrl}
-                onChange={(e) => setAppUrl(e.target.value)}
-                className="w-full min-h-[38px] px-3 rounded-lg border border-[#CBD5E1] font-mono text-xs"
-              />
-            </div>
-            <p className="text-xs text-[#64748B] leading-relaxed">
-              Pada paket Firebase saat ini, pengiriman email OTP dilakukan langsung dari akun Gmail
-              admin lewat tombol <strong>OTP</strong> di tabel Rekap &amp; Terbit (atau Anda dapat
-              membuka raport secara manual lewat tombol kunci/gembok).
-            </p>
           </section>
         </form>
       )}
@@ -2523,16 +2435,6 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2.5 text-[14px] text-[#0F2544] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={editManualUnlocked}
-                onChange={(e) => setEditManualUnlocked(e.target.checked)}
-                className="w-4 h-4 accent-[#0D9488]"
-              />
-              <span>Izinkan anggota ini membuka raport tanpa OTP (buka manual)</span>
-            </label>
-
             {editError && (
               <div
                 className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[14px] font-medium text-[#991B1B] flex items-start gap-2"
@@ -2567,35 +2469,169 @@ export function AdminRaportTab({ data, currentAdminEmail, onNotify }: AdminRapor
         )}
       </Modal>
 
-      {/* Confirm single incomplete publish */}
-      <ConfirmModal
+      {/* Confirm single publish with C3/C4 warnings */}
+      <Modal
         open={Boolean(confirmPublishTarget)}
-        title="Terbitkan Raport dengan Data Belum Lengkap?"
-        description={
-          confirmPublishTarget
-            ? `Raport "${confirmPublishTarget.member.name}" belum memiliki data: ${confirmPublishTarget.missingComponents.join(', ')}. Komponen kosong TIDAK dihitung 0 dan nilai akhir dihitung dari komponen yang tersedia. Lanjutkan menerbitkan?`
-            : ''
+        onClose={() => setConfirmPublishTarget(null)}
+        title="Konfirmasi Terbitkan Raport"
+        size="lg"
+        zIndex={9995}
+        busy={publishing}
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setConfirmPublishTarget(null)}
+              disabled={publishing}
+              className="ios-btn ios-btn-secondary w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => confirmPublishTarget && executePublishList([confirmPublishTarget])}
+              disabled={publishing}
+              className="ios-btn ios-btn-navy w-full sm:w-auto"
+            >
+              {publishing ? 'Memproses...' : 'Ya, Tetap Terbitkan'}
+            </button>
+          </div>
         }
-        confirmLabel="Ya, Tetap Terbitkan"
-        loading={publishing}
-        onConfirm={() => confirmPublishTarget && executePublishList([confirmPublishTarget])}
-        onCancel={() => setConfirmPublishTarget(null)}
-      />
+      >
+        {confirmPublishTarget && (() => {
+          const memberUnfilled = unfilledByMemberId.get(confirmPublishTarget.member.id) ?? [];
+          return (
+            <div className="space-y-4 text-sm text-[#334E68]">
+              <p>
+                Raport <strong className="text-[#0F2544]">{confirmPublishTarget.member.name}</strong> memiliki catatan berikut:
+              </p>
 
-      {/* Confirm bulk publish all */}
-      <ConfirmModal
+              {confirmPublishTarget.incompleteData && (
+                <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs sm:text-sm text-[#92400E] space-y-1">
+                  <p className="font-bold">Komponen kosong: {confirmPublishTarget.missingComponents.join(', ')}</p>
+                  <p>
+                    Mode periode ini:{' '}
+                    <strong>
+                      {currentMissingMode === 'divide_3' ? 'Tetap dibagi 3' : 'Dibagi sesuai yang terisi'}
+                    </strong>
+                    .{' '}
+                    {currentMissingMode === 'divide_3'
+                      ? 'Komponen kosong dihitung 0 dengan bobot asli.'
+                      : 'Komponen kosong dilewati dan bobot dibagi ulang.'}
+                  </p>
+                </div>
+              )}
+
+              {memberUnfilled.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs sm:text-sm text-[#991B1B] space-y-2">
+                  <p className="font-bold">
+                    Pertemuan wajib belum diisi ({memberUnfilled.length}):
+                  </p>
+                  <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto text-xs">
+                    {memberUnfilled.map((item) => {
+                      const miss: string[] = [];
+                      if (item.missingAttendance) miss.push('Kehadiran');
+                      if (item.missingActiveness) miss.push('Keaktifan');
+                      return (
+                        <li key={`${item.meetingId}-${item.memberId}`}>
+                          <strong>{item.meetingName}</strong>
+                          {item.date ? ` (${formatMeetingDateShort(item.date)})` : ''} — {miss.join(' & ')}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="text-xs">Jika tetap diterbitkan, nilai kosong tersebut dihitung 0.</p>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
+
+      {/* Confirm bulk publish all with C3/C4 warnings */}
+      <Modal
         open={confirmPublishAll}
+        onClose={() => setConfirmPublishAll(false)}
         title="Terbitkan Raport Semua Anggota?"
-        description={
-          stats.incomplete > 0
-            ? `Akan menerbitkan ${computedList.length} raport (termasuk ${stats.incomplete} anggota dengan "Data belum lengkap" yang dihitung hanya dari komponen tersedia). Pesan rekan akan diacak secara anonim dan salinan tetap disimpan saat terbit.`
-            : `Akan menerbitkan ${computedList.length} raport sekaligus. Salinan tetap nilai, bobot, grade, dan pesan rekan anonim teracak akan disimpan.`
+        size="lg"
+        zIndex={9995}
+        busy={publishing}
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setConfirmPublishAll(false)}
+              disabled={publishing}
+              className="ios-btn ios-btn-secondary w-full sm:w-auto"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => executePublishList(computedList)}
+              disabled={publishing}
+              className="ios-btn ios-btn-navy w-full sm:w-auto"
+            >
+              {publishing ? 'Memproses...' : 'Ya, Terbitkan Semua'}
+            </button>
+          </div>
         }
-        confirmLabel="Ya, Terbitkan Semua"
-        loading={publishing}
-        onConfirm={() => executePublishList(computedList)}
-        onCancel={() => setConfirmPublishAll(false)}
-      />
+      >
+        <div className="space-y-4 text-sm text-[#334E68]">
+          <p>
+            Akan menerbitkan <strong className="text-[#0F2544]">{computedList.length} raport</strong>. Pesan rekan diacak tanpa menampilkan nama penilai.
+          </p>
+
+          {unfilledMandatory.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs sm:text-sm text-[#991B1B] space-y-2">
+              <p className="font-bold">
+                Pertemuan wajib belum diisi ({unfilledMandatory.length} sel, selain dikecualikan/sebelum bergabung):
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto text-xs">
+                {unfilledMandatory.slice(0, 50).map((item) => {
+                  const miss: string[] = [];
+                  if (item.missingAttendance) miss.push('Kehadiran');
+                  if (item.missingActiveness) miss.push('Keaktifan');
+                  return (
+                    <li key={`${item.meetingId}-${item.memberId}`}>
+                      <strong>{item.memberName}</strong> · {item.meetingName} — {miss.join(' & ')}
+                    </li>
+                  );
+                })}
+                {unfilledMandatory.length > 50 && (
+                  <li className="font-semibold">...dan {unfilledMandatory.length - 50} sel lainnya.</li>
+                )}
+              </ul>
+              <p className="text-xs">Jika tetap diterbitkan, nilai kosong tersebut dihitung 0.</p>
+            </div>
+          )}
+
+          {incompleteMembers.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-xs sm:text-sm text-[#92400E] space-y-2">
+              <p className="font-bold">
+                Anggota terdampak komponen kosong ({incompleteMembers.length}) — Mode:{' '}
+                {currentMissingMode === 'divide_3' ? 'Tetap dibagi 3' : 'Dibagi sesuai yang terisi'}
+              </p>
+              <p className="text-xs">
+                {currentMissingMode === 'divide_3'
+                  ? 'Komponen kosong dihitung 0 memakai bobot asli (tidak dibagi ulang).'
+                  : 'Komponen kosong dilewati dan bobot dibagi sesuai komponen yang terisi.'}
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 max-h-40 overflow-y-auto text-xs">
+                {incompleteMembers.slice(0, 50).map((c) => (
+                  <li key={c.member.id}>
+                    <strong>{c.member.name}</strong> — kosong: {c.missingComponents.join(', ')} (Skor:{' '}
+                    {c.finalScore !== null ? formatRaportScore(c.finalScore) : 'Belum Ada Nilai'})
+                  </li>
+                ))}
+                {incompleteMembers.length > 50 && (
+                  <li className="font-semibold">...dan {incompleteMembers.length - 50} anggota lainnya.</li>
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

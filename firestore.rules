@@ -41,7 +41,10 @@ service cloud.firestore {
 
     function isPrimaryAdmin() {
       return hasVerifiedEmail()
-        && request.auth.token.email.lower() == 'supervision.ifl@gmail.com';
+        && request.auth.token.email.lower() in [
+          'supervision.ifl@gmail.com',
+          'supervisioniflmalang@gmail.com'
+        ];
     }
 
     function isAdmin() {
@@ -77,7 +80,7 @@ service cloud.firestore {
           'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'name', 'isOpen', 'deadline', 'questions', 'questionItems',
+          'id', 'name', 'isOpen', 'deadline', 'questions', 'questionItems', 'scaleQuestionIds',
           'openQuestion', 'memberCount', 'assignmentCount', 'createdAt', 'updatedAt',
           'allowMemberSeeRaters', 'raterReminderTemplate'
         ])
@@ -87,6 +90,7 @@ service cloud.firestore {
         && data.deadline is string && data.deadline.size() <= 64
         && data.questions is list && data.questions.size() <= 40
         && (!('questionItems' in data) || (data.questionItems is list && data.questionItems.size() >= 1 && data.questionItems.size() <= 40))
+        && (!('scaleQuestionIds' in data) || (data.scaleQuestionIds is list && data.scaleQuestionIds.size() >= 1 && data.scaleQuestionIds.size() <= 40))
         && data.openQuestion is string && data.openQuestion.size() <= 500
         && data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 5000
         && data.assignmentCount is int && data.assignmentCount >= 0 && data.assignmentCount <= 50000
@@ -96,6 +100,13 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidMemberCode(code) {
+      return code is string && (
+        code.matches('^[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}$')
+        || code.matches('^[0-9]{5}$')
+      );
+    }
+
     function isValidAdminMember(data) {
       return data.keys().hasAll([
           'id', 'code', 'codeHash', 'name', 'role', 'department',
@@ -103,10 +114,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'code', 'codeHash', 'name', 'role', 'department',
-          'division', 'email', 'whatsapp', 'kategori', 'eventIds', 'active', 'createdAt', 'updatedAt'
+          'division', 'email', 'whatsapp', 'kategori', 'eventIds', 'joinDate', 'active', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
-        && data.code is string && data.code.size() == 5 && data.code.matches('^[0-9]{5}$')
+        && isValidMemberCode(data.code)
         && isValidCodeHash(data.codeHash)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.role is string && data.role.size() <= 120
@@ -117,6 +128,7 @@ service cloud.firestore {
         && (!('kategori' in data) || (data.kategori is string && data.kategori in ['staf', 'dirman', 'tidak_dinilai']))
         && (!('eventIds' in data) || (data.eventIds is list && data.eventIds.size() <= 50 && (data.eventIds.size() == 0 || data.eventIds[0] is string)))
         && (!('kategori' in data) || data.kategori != 'dirman' || !('eventIds' in data) || data.eventIds.size() == 0)
+        && (!('joinDate' in data) || (data.joinDate is string && (data.joinDate == '' || data.joinDate.matches('^\\d{4}-\\d{2}-\\d{2}$'))))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt == request.time;
@@ -207,15 +219,126 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidScoreEntry(scores, key) {
+      return (key in scores)
+        && scores[key] is int
+        && scores[key] >= 1
+        && scores[key] <= 5;
+    }
+
+    function isValidDynScoreAt(scores, ids, idx) {
+      return idx >= ids.size() || isValidScoreEntry(scores, ids[idx]);
+    }
+
+    function isValidDynChunk0(scores, ids) {
+      return isValidDynScoreAt(scores, ids, 0) && isValidDynScoreAt(scores, ids, 1)
+        && isValidDynScoreAt(scores, ids, 2) && isValidDynScoreAt(scores, ids, 3)
+        && isValidDynScoreAt(scores, ids, 4) && isValidDynScoreAt(scores, ids, 5)
+        && isValidDynScoreAt(scores, ids, 6) && isValidDynScoreAt(scores, ids, 7)
+        && isValidDynScoreAt(scores, ids, 8) && isValidDynScoreAt(scores, ids, 9);
+    }
+
+    function isValidDynChunk1(scores, ids) {
+      return isValidDynScoreAt(scores, ids, 10) && isValidDynScoreAt(scores, ids, 11)
+        && isValidDynScoreAt(scores, ids, 12) && isValidDynScoreAt(scores, ids, 13)
+        && isValidDynScoreAt(scores, ids, 14) && isValidDynScoreAt(scores, ids, 15)
+        && isValidDynScoreAt(scores, ids, 16) && isValidDynScoreAt(scores, ids, 17)
+        && isValidDynScoreAt(scores, ids, 18) && isValidDynScoreAt(scores, ids, 19);
+    }
+
+    function isValidDynChunk2(scores, ids) {
+      return isValidDynScoreAt(scores, ids, 20) && isValidDynScoreAt(scores, ids, 21)
+        && isValidDynScoreAt(scores, ids, 22) && isValidDynScoreAt(scores, ids, 23)
+        && isValidDynScoreAt(scores, ids, 24) && isValidDynScoreAt(scores, ids, 25)
+        && isValidDynScoreAt(scores, ids, 26) && isValidDynScoreAt(scores, ids, 27)
+        && isValidDynScoreAt(scores, ids, 28) && isValidDynScoreAt(scores, ids, 29);
+    }
+
+    function isValidDynChunk3(scores, ids) {
+      return isValidDynScoreAt(scores, ids, 30) && isValidDynScoreAt(scores, ids, 31)
+        && isValidDynScoreAt(scores, ids, 32) && isValidDynScoreAt(scores, ids, 33)
+        && isValidDynScoreAt(scores, ids, 34) && isValidDynScoreAt(scores, ids, 35)
+        && isValidDynScoreAt(scores, ids, 36) && isValidDynScoreAt(scores, ids, 37)
+        && isValidDynScoreAt(scores, ids, 38) && isValidDynScoreAt(scores, ids, 39);
+    }
+
+    function isValidPosScoreAt(scores, count, idx, key) {
+      return idx > count || isValidScoreEntry(scores, key);
+    }
+
+    function isValidPosChunk0(scores, count) {
+      return isValidPosScoreAt(scores, count, 1, 'q1') && isValidPosScoreAt(scores, count, 2, 'q2')
+        && isValidPosScoreAt(scores, count, 3, 'q3') && isValidPosScoreAt(scores, count, 4, 'q4')
+        && isValidPosScoreAt(scores, count, 5, 'q5') && isValidPosScoreAt(scores, count, 6, 'q6')
+        && isValidPosScoreAt(scores, count, 7, 'q7') && isValidPosScoreAt(scores, count, 8, 'q8')
+        && isValidPosScoreAt(scores, count, 9, 'q9') && isValidPosScoreAt(scores, count, 10, 'q10');
+    }
+
+    function isValidPosChunk1(scores, count) {
+      return isValidPosScoreAt(scores, count, 11, 'q11') && isValidPosScoreAt(scores, count, 12, 'q12')
+        && isValidPosScoreAt(scores, count, 13, 'q13') && isValidPosScoreAt(scores, count, 14, 'q14')
+        && isValidPosScoreAt(scores, count, 15, 'q15') && isValidPosScoreAt(scores, count, 16, 'q16')
+        && isValidPosScoreAt(scores, count, 17, 'q17') && isValidPosScoreAt(scores, count, 18, 'q18')
+        && isValidPosScoreAt(scores, count, 19, 'q19') && isValidPosScoreAt(scores, count, 20, 'q20');
+    }
+
+    function isValidPosChunk2(scores, count) {
+      return isValidPosScoreAt(scores, count, 21, 'q21') && isValidPosScoreAt(scores, count, 22, 'q22')
+        && isValidPosScoreAt(scores, count, 23, 'q23') && isValidPosScoreAt(scores, count, 24, 'q24')
+        && isValidPosScoreAt(scores, count, 25, 'q25') && isValidPosScoreAt(scores, count, 26, 'q26')
+        && isValidPosScoreAt(scores, count, 27, 'q27') && isValidPosScoreAt(scores, count, 28, 'q28')
+        && isValidPosScoreAt(scores, count, 29, 'q29') && isValidPosScoreAt(scores, count, 30, 'q30');
+    }
+
+    function isValidPosChunk3(scores, count) {
+      return isValidPosScoreAt(scores, count, 31, 'q31') && isValidPosScoreAt(scores, count, 32, 'q32')
+        && isValidPosScoreAt(scores, count, 33, 'q33') && isValidPosScoreAt(scores, count, 34, 'q34')
+        && isValidPosScoreAt(scores, count, 35, 'q35') && isValidPosScoreAt(scores, count, 36, 'q36')
+        && isValidPosScoreAt(scores, count, 37, 'q37') && isValidPosScoreAt(scores, count, 38, 'q38')
+        && isValidPosScoreAt(scores, count, 39, 'q39') && isValidPosScoreAt(scores, count, 40, 'q40');
+    }
+
+    function isValidScoresForPeriod(scores, period) {
+      return scores is map && (
+        (('scaleQuestionIds' in period) && period.scaleQuestionIds is list
+          && period.scaleQuestionIds.size() >= 1
+          && period.scaleQuestionIds.size() <= 40
+          && scores.size() == period.scaleQuestionIds.size()
+          && isValidDynChunk0(scores, period.scaleQuestionIds)
+          && (period.scaleQuestionIds.size() <= 10 || isValidDynChunk1(scores, period.scaleQuestionIds))
+          && (period.scaleQuestionIds.size() <= 20 || isValidDynChunk2(scores, period.scaleQuestionIds))
+          && (period.scaleQuestionIds.size() <= 30 || isValidDynChunk3(scores, period.scaleQuestionIds)))
+        || (!('scaleQuestionIds' in period) && period.questions is list
+          && period.questions.size() >= 1
+          && period.questions.size() <= 40
+          && scores.size() == period.questions.size()
+          && isValidPosChunk0(scores, period.questions.size())
+          && (period.questions.size() <= 10 || isValidPosChunk1(scores, period.questions.size()))
+          && (period.questions.size() <= 20 || isValidPosChunk2(scores, period.questions.size()))
+          && (period.questions.size() <= 30 || isValidPosChunk3(scores, period.questions.size())))
+      );
+    }
+
+    function isValidComment(raw) {
+      return raw is string
+        && raw.trim().size() >= 3
+        && raw.trim().size() <= 3000
+        && !(raw.trim().lower().replace('[-–—.,!?;: ]+$', '') in [
+          '-', '--', '---', '–', '—', '...',
+          'tidak ada', 'tdk ada', 'ga ada', 'gak ada', 'gk ada',
+          'n/a', 'na', 'none', 'kosong', 'nihil', 'no comment'
+        ])
+        && !raw.trim().matches('^[-–—.,!?;: \t\n\r]*$');
+    }
+
     function isValidResponse(data, assignmentId) {
       return data.keys().hasAll([
           'assignmentId', 'evaluatorId', 'evaluateeId', 'relationship', 'codeHash',
-          'answers', 'comment', 'submittedAt'
+          'scores', 'comment', 'submittedAt'
         ])
         && data.keys().hasOnly([
           'assignmentId', 'evaluatorId', 'evaluateeId', 'relationship', 'codeHash',
-          'answers', 'comment', 'submittedAt',
-          'q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9', 'q10', 'q11', 'q12'
+          'scores', 'comment', 'submittedAt'
         ])
         && data.assignmentId == assignmentId
         && isValidId(data.evaluatorId)
@@ -223,19 +346,34 @@ service cloud.firestore {
         && data.evaluatorId != data.evaluateeId
         && isValidRelationship(data.relationship)
         && isValidCodeHash(data.codeHash)
-        && data.answers is map
-        && data.answers.size() >= 1 && data.answers.size() <= 40
-        && data.comment is string && data.comment.size() <= 5000
+        && data.scores is map
+        && isValidComment(data.comment)
         && data.submittedAt == request.time;
     }
 
     function isAuthorizedSubmission(periodId, assignmentId, data) {
       let period = get(/databases/$(database)/documents/periods/$(periodId)).data;
       let portal = get(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(data.codeHash)).data;
+      let assignment = get(/databases/$(database)/documents/periods/$(periodId)/assignments/$(assignmentId)).data;
       return period.isOpen == true
         && portal.active == true
         && portal.evaluatorId == data.evaluatorId
-        && (assignmentId in portal.allowedAssignmentIds);
+        && (assignmentId in portal.allowedAssignmentIds)
+        && assignment.evaluatorId == data.evaluatorId
+        && assignment.evaluateeId == data.evaluateeId
+        && assignment.relationship == data.relationship
+        && isValidScoresForPeriod(data.scores, period);
+    }
+
+    function isValidAppendedAssignment(periodId, codeHash, newId, oldIds) {
+      let portal = get(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash)).data;
+      return portal.active == true
+        && !(newId in oldIds)
+        && (newId in portal.allowedAssignmentIds)
+        && !exists(/databases/$(database)/documents/periods/$(periodId)/responses/$(newId))
+        && existsAfter(/databases/$(database)/documents/periods/$(periodId)/responses/$(newId))
+        && getAfter(/databases/$(database)/documents/periods/$(periodId)/responses/$(newId)).data.codeHash == codeHash
+        && getAfter(/databases/$(database)/documents/periods/$(periodId)/responses/$(newId)).data.evaluatorId == portal.evaluatorId;
     }
 
     function isValidMemberProgressAppend(periodId, codeHash) {
@@ -243,7 +381,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/periods/$(periodId)/member_portals/$(codeHash))
         && incoming().diff(existing()).affectedKeys().hasOnly(['submittedIds', 'updatedAt'])
         && incoming().submittedIds.size() == existing().submittedIds.size() + 1
-        && incoming().submittedIds.hasAll(existing().submittedIds);
+        && incoming().submittedIds.hasAll(existing().submittedIds)
+        && isValidAppendedAssignment(
+          periodId,
+          codeHash,
+          incoming().submittedIds[incoming().submittedIds.size() - 1],
+          existing().submittedIds
+        );
     }
 
     // --- Collection Rules ---

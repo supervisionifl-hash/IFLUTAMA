@@ -21,7 +21,9 @@ import type {
   ParsedMemberRow,
 } from './types';
 import {
-  isValid5DigitCode,
+  formatCodeDisplay,
+  isValidLegacyCode,
+  isValidLoginOrCsvCode,
   isValidWhatsapp,
   normalizeCodeString,
   normalizeRelationship,
@@ -74,7 +76,7 @@ export function parseAndValidateMembersCsv(
 
   if (!replaceExisting) {
     for (const m of existingMembers) {
-      seenCodes.set(m.code, -1);
+      seenCodes.set(normalizeCodeString(m.code), -1);
       seenNames.set(m.name.trim().toLowerCase(), -1);
     }
   }
@@ -89,7 +91,9 @@ export function parseAndValidateMembersCsv(
   let warningCount = 0;
 
   rows.forEach((rawRow, idx) => {
-    const kode = normalizeCodeString(pickColumn(rawRow, headers, ['kode', 'code', 'kode_unik', 'pin']));
+    const rawKode = pickColumn(rawRow, headers, ['kode', 'code', 'kode_unik', 'pin']);
+    const kodeNorm = normalizeCodeString(rawKode);
+    const kode = kodeNorm ? formatCodeDisplay(kodeNorm) : '';
     const nama = pickColumn(rawRow, headers, ['nama', 'name', 'nama_lengkap']).trim();
     const jabatan = pickColumn(rawRow, headers, ['jabatan', 'role', 'posisi', 'position']).trim();
     const departemen = pickColumn(rawRow, headers, ['departemen', 'department', 'dept']).trim();
@@ -99,6 +103,13 @@ export function parseAndValidateMembersCsv(
     const whatsapp = normalizeWhatsapp(rawWa);
     const kategoriRaw = pickColumn(rawRow, headers, ['kategori', 'category', 'tipe']).trim();
     const eventRaw = pickColumn(rawRow, headers, ['event', 'events', 'program_projek', 'kegiatan']).trim();
+    const joinDateRaw = pickColumn(rawRow, headers, [
+      'tanggal_bergabung',
+      'tgl_bergabung',
+      'tanggal_masuk',
+      'join_date',
+      'joindate',
+    ]).trim();
 
     const errors: string[] = [];
     const warnings: string[] = [];
@@ -109,19 +120,22 @@ export function parseAndValidateMembersCsv(
       errors.push('Nama melebihi 160 karakter.');
     }
 
-    if (!kode) {
+    if (!kodeNorm) {
       errors.push('Kode kosong.');
-    } else if (!isValid5DigitCode(kode)) {
-      errors.push(`Kode "${kode}" harus tepat 5 digit angka (angka 0 di depan dipertahankan).`);
-    } else if (seenCodes.has(kode)) {
-      const prev = seenCodes.get(kode);
+    } else if (!isValidLoginOrCsvCode(kodeNorm)) {
+      errors.push(`Kode "${rawKode.trim()}" harus berformat XXXX-XXXX-XXXX (12 karakter) atau kode lama 5 digit.`);
+    } else if (seenCodes.has(kodeNorm)) {
+      const prev = seenCodes.get(kodeNorm);
       errors.push(
         prev === -1
           ? `Kode "${kode}" kembar dengan anggota yang sudah tersimpan.`
           : `Kode "${kode}" kembar dengan baris ${prev}.`
       );
     } else {
-      seenCodes.set(kode, idx + 2);
+      seenCodes.set(kodeNorm, idx + 2);
+      if (isValidLegacyCode(kodeNorm)) {
+        warnings.push('Kode lama 5 digit terdeteksi. Disarankan migrasi ke format XXXX-XXXX-XXXX.');
+      }
     }
 
     const nameKey = nama.toLowerCase();
@@ -189,6 +203,28 @@ export function parseAndValidateMembersCsv(
       }
     }
 
+    // Tanggal bergabung validation (C1, optional)
+    let joinDate = '';
+    if (joinDateRaw) {
+      const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(joinDateRaw);
+      const dmyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(joinDateRaw);
+      if (isoMatch) {
+        joinDate = joinDateRaw;
+      } else if (dmyMatch) {
+        const [, d, m, y] = dmyMatch;
+        joinDate = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+      } else {
+        errors.push(`Tanggal bergabung "${joinDateRaw}" tidak valid. Gunakan format YYYY-MM-DD (mis. 2026-08-15).`);
+      }
+      if (joinDate) {
+        const dt = new Date(`${joinDate}T00:00:00Z`);
+        if (Number.isNaN(dt.getTime()) || dt.toISOString().slice(0, 10) !== joinDate) {
+          errors.push(`Tanggal bergabung "${joinDateRaw}" bukan tanggal yang valid.`);
+          joinDate = '';
+        }
+      }
+    }
+
     if (errors.length > 0) errorCount++;
     if (warnings.length > 0) warningCount++;
 
@@ -206,6 +242,7 @@ export function parseAndValidateMembersCsv(
       eventRaw,
       eventIds: kategori === 'staf' ? resolvedEventIds : [],
       eventNames: kategori === 'staf' ? resolvedEventNames : [],
+      joinDate,
       errors,
       warnings,
     });
@@ -419,22 +456,22 @@ export function parseAndValidateMeetingCsv(
 
     if (!kode) {
       errors.push('Kolom kode wajib diisi.');
-    } else if (!isValid5DigitCode(kode)) {
-      errors.push(`Kode "${rawCode.trim()}" harus 5 digit angka.`);
+    } else if (!isValidLoginOrCsvCode(kode)) {
+      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX atau kode lama 5 digit.`);
     }
 
     const member = kode ? memberByCode.get(kode) : undefined;
-    if (kode && isValid5DigitCode(kode)) {
+    if (kode && isValidLoginOrCsvCode(kode)) {
       if (seenCodes.has(kode)) {
-        errors.push(`Kode ${kode} duplikat dengan baris ${seenCodes.get(kode)}.`);
+        errors.push(`Kode ${formatCodeDisplay(kode)} duplikat dengan baris ${seenCodes.get(kode)}.`);
       } else {
         seenCodes.set(kode, rowIndex);
       }
 
       if (!member) {
-        errors.push(`Kode ${kode} tidak ditemukan di daftar anggota periode ini.`);
+        errors.push(`Kode ${formatCodeDisplay(kode)} tidak ditemukan di daftar anggota periode ini.`);
       } else if (!participantIdSet.has(member.id)) {
-        errors.push(`${member.name} (${kode}) bukan peserta pertemuan ini.`);
+        errors.push(`${member.name} (${formatCodeDisplay(kode)}) bukan peserta pertemuan ini.`);
       }
     }
 
@@ -1106,19 +1143,19 @@ export function parseAndValidateEventAttendanceCsv(
 
     if (!kode) {
       errors.push('Kolom kode wajib diisi.');
-    } else if (!isValid5DigitCode(kode)) {
-      errors.push(`Kode "${rawCode.trim()}" harus 5 digit angka.`);
+    } else if (!isValidLoginOrCsvCode(kode)) {
+      errors.push(`Kode "${rawCode.trim()}" harus berformat XXXX-XXXX-XXXX atau kode lama 5 digit.`);
     }
 
     const member = kode ? memberByCode.get(kode) : undefined;
-    if (kode && isValid5DigitCode(kode)) {
+    if (kode && isValidLoginOrCsvCode(kode)) {
       if (seenCodes.has(kode)) {
-        errors.push(`Kode ${kode} duplikat dengan baris ${seenCodes.get(kode)}.`);
+        errors.push(`Kode ${formatCodeDisplay(kode)} duplikat dengan baris ${seenCodes.get(kode)}.`);
       } else {
         seenCodes.set(kode, rowIndex);
       }
       if (!member) {
-        errors.push(`Kode ${kode} tidak ditemukan di daftar anggota periode ini.`);
+        errors.push(`Kode ${formatCodeDisplay(kode)} tidak ditemukan di daftar anggota periode ini.`);
       }
     }
 

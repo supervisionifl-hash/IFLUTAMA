@@ -18,6 +18,14 @@ import {
   sortEvents,
 } from '../../lib/attendanceUtils';
 import {
+  buildCsvFingerprint,
+  clearBulkCheckpoint,
+  readBulkCheckpoint,
+  saveBulkCheckpoint,
+  type BulkJobFailure,
+  type BulkJobProgress,
+} from '../../lib/bulkJobState';
+import {
   parseAndValidateAssignmentsCsv,
   parseAndValidateMembersCsv,
   type AssignmentCsvPreview,
@@ -44,7 +52,7 @@ import type {
   MemberCategory,
   RelationshipRole,
 } from '../../lib/types';
-import { downloadCsvFile, generateRandom5DigitCode } from '../../lib/utils';
+import { downloadCsvFile, generateRandomAccessCode } from '../../lib/utils';
 import { ConfirmModal } from '../ConfirmModal';
 import { Modal } from '../Modal';
 
@@ -126,12 +134,25 @@ export function AdminDataTab({
   const [memberReplace, setMemberReplace] = useState(false);
   const [memberPreview, setMemberPreview] = useState<MemberCsvPreview | null>(null);
   const [savingMembers, setSavingMembers] = useState(false);
+  const [memberProgress, setMemberProgress] = useState<BulkJobProgress | null>(null);
+  const [memberReport, setMemberReport] = useState<{
+    succeeded: number;
+    skipped: number;
+    movedRaports: number;
+    failed: BulkJobFailure[];
+  } | null>(null);
 
   // --- CSV Assignment Import State ---
   const [assignCsvText, setAssignCsvText] = useState('');
   const [assignReplace, setAssignReplace] = useState(true);
   const [assignPreview, setAssignPreview] = useState<AssignmentCsvPreview | null>(null);
   const [savingAssigns, setSavingAssigns] = useState(false);
+  const [assignProgress, setAssignProgress] = useState<BulkJobProgress | null>(null);
+  const [assignReport, setAssignReport] = useState<{
+    succeeded: number;
+    skipped: number;
+    failed: BulkJobFailure[];
+  } | null>(null);
 
   // --- Manual Member Form ---
   const [editingMember, setEditingMember] = useState<AdminMember | null>(null);
@@ -145,6 +166,7 @@ export function AdminDataTab({
   const [mWhatsapp, setMWhatsapp] = useState('');
   const [mKategori, setMKategori] = useState<MemberCategory>('staf');
   const [mEventIds, setMEventIds] = useState<string[]>([]);
+  const [mJoinDate, setMJoinDate] = useState('');
   const [mActive, setMActive] = useState(true);
   const [mInitialSnapshot, setMInitialSnapshot] = useState('');
   const [savingSingleMember, setSavingSingleMember] = useState(false);
@@ -161,10 +183,11 @@ export function AdminDataTab({
       wa: mWhatsapp,
       kategori: mKategori,
       eventIds: [...mEventIds].sort(),
+      joinDate: mJoinDate,
       active: mActive,
     });
     return current !== mInitialSnapshot;
-  }, [showMemberForm, mCode, mName, mRole, mDept, mDiv, mEmail, mWhatsapp, mKategori, mEventIds, mActive, mInitialSnapshot]);
+  }, [showMemberForm, mCode, mName, mRole, mDept, mDiv, mEmail, mWhatsapp, mKategori, mEventIds, mJoinDate, mActive, mInitialSnapshot]);
 
   // --- Manual Assignment Form ---
   const [newEvId, setNewEvId] = useState('');
@@ -207,14 +230,14 @@ export function AdminDataTab({
     const sampleCombo = sampleEv1 && sampleEv2 && sampleEv1 !== sampleEv2 ? `${sampleEv1}|${sampleEv2}` : sampleEv1;
     downloadCsvFile(
       'template-anggota.csv',
-      ['kode', 'nama', 'jabatan', 'departemen', 'divisi', 'email', 'whatsapp', 'kategori', 'event'],
+      ['kode', 'nama', 'jabatan', 'departemen', 'divisi', 'email', 'whatsapp', 'kategori', 'event', 'tanggal_bergabung'],
       [
-        ['00101', 'Contoh Nama Satu', 'Executive Director', 'Board of Directors', 'Executive', 'nama1@gmail.com', '081234567890', 'tidak_dinilai', ''],
-        ['00102', 'Contoh Direktur', 'Manager S&R', 'Human Resources', 'Supervision & Recruitment', 'dir@gmail.com', '081234567891', 'dirman', ''],
-        ['14032', 'Contoh Nama Dua', 'Staff S&R', 'Human Resources', 'Supervision & Recruitment', 'nama2@gmail.com', '628987654321', 'staf', sampleCombo],
+        ['7K3M-9P2X-4W8Q', 'Contoh Nama Satu', 'Executive Director', 'Board of Directors', 'Executive', 'nama1@gmail.com', '081234567890', 'tidak_dinilai', '', ''],
+        ['8M4P-2R7T-9V3W', 'Contoh Direktur', 'Manager S&R', 'Human Resources', 'Supervision & Recruitment', 'dir@gmail.com', '081234567891', 'dirman', '', '2026-01-10'],
+        ['9N5Q-3S8U-2X4Y', 'Contoh Nama Dua', 'Staff S&R', 'Human Resources', 'Supervision & Recruitment', 'nama2@gmail.com', '628987654321', 'staf', sampleCombo, '2026-02-01'],
       ]
     );
-    onNotify('success', 'Template anggota.csv (termasuk kolom kategori dan event) berhasil diunduh.');
+    onNotify('success', 'Template anggota.csv berhasil diunduh.');
   };
 
   const handleDownloadAssignmentTemplate = () => {
@@ -321,91 +344,167 @@ export function AdminDataTab({
     e.target.value = '';
   };
 
-  const handleSaveMembersCsv = async () => {
+  const handleSaveMembersCsv = async (resume = false) => {
     if (!memberPreview || memberPreview.rows.length === 0) return;
     const validRows = memberPreview.rows.filter((r) => r.errors.length === 0);
     if (validRows.length === 0) {
       onNotify('error', 'Tidak ada baris valid untuk disimpan.');
       return;
     }
+    const fingerprint = buildCsvFingerprint(memberCsvText, memberReplace ? 'replace' : 'merge');
+    const saved = readBulkCheckpoint(period.id, 'members_csv');
+    const skipKeys =
+      saved && saved.fingerprint === fingerprint && (resume || saved.completedKeys.length > 0)
+        ? new Set(saved.completedKeys)
+        : new Set<string>();
+
     setSavingMembers(true);
+    setMemberReport(null);
+    setMemberProgress({ done: skipKeys.size, total: validRows.length, succeeded: 0, skipped: skipKeys.size, failed: 0, phase: 'Menyiapkan impor anggota' });
     try {
-      const { nextMembers, nextAssignments } = await importMembersFromPreview({
+      const result = await importMembersFromPreview({
         periodId: period.id,
         rows: validRows,
         existingMembers: members,
         existingAssignments: assignments,
         existingResponses: responses,
         replaceExisting: memberReplace,
+        skipKeys,
+        onProgress: (p) => setMemberProgress(p),
+        onChunkDone: (completedKeys, failed) => {
+          saveBulkCheckpoint({
+            periodId: period.id,
+            jobType: 'members_csv',
+            fingerprint,
+            total: validRows.length,
+            completedKeys,
+            failed,
+          });
+        },
       });
       clearMemberRatersCache();
-      setMemberPreview(null);
-      setMemberCsvText('');
       if (onPatchData) {
         onPatchData((prev) => ({
           ...prev,
           period: {
             ...prev.period,
-            memberCount: nextMembers.length,
-            assignmentCount: nextAssignments.length,
+            memberCount: result.nextMembers.length,
+            assignmentCount: result.nextAssignments.length,
           },
-          members: nextMembers,
-          assignments: nextAssignments,
+          members: result.nextMembers,
+          assignments: result.nextAssignments,
         }));
       } else {
         await onRefresh();
       }
-      onNotify('success', `${validRows.length} anggota berhasil disimpan.`);
+      if (result.failed.length > 0) {
+        setMemberReport({
+          succeeded: result.succeeded,
+          skipped: result.skipped,
+          movedRaports: result.movedRaports,
+          failed: result.failed,
+        });
+        onNotify(
+          'error',
+          `${result.failed.length} baris anggota gagal disimpan. Klik "Lanjutkan" untuk mengulang bagian yang gagal.`
+        );
+      } else {
+        clearBulkCheckpoint(period.id, 'members_csv');
+        setMemberPreview(null);
+        setMemberCsvText('');
+        setMemberReport(null);
+        const extraMoved = result.movedRaports > 0 ? ` (${result.movedRaports} raport terbit ikut dipindahkan)` : '';
+        const extraSkip = result.skipped > 0 ? `, ${result.skipped} dilewati (sudah tersimpan sebelumnya)` : '';
+        onNotify('success', `${result.succeeded} anggota berhasil disimpan${extraSkip}${extraMoved}.`);
+      }
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
       setSavingMembers(false);
+      setMemberProgress(null);
     }
   };
 
-  const handleSaveAssignsCsv = async () => {
+  const handleSaveAssignsCsv = async (resume = false) => {
     if (!assignPreview || assignPreview.rows.length === 0) return;
     const validRows = assignPreview.rows.filter((r) => r.errors.length === 0);
     if (validRows.length === 0) {
       onNotify('error', 'Tidak ada baris pembagian valid untuk disimpan.');
       return;
     }
+    const fingerprint = buildCsvFingerprint(assignCsvText, assignReplace ? 'replace' : 'merge');
+    const saved = readBulkCheckpoint(period.id, 'assignments_csv');
+    const skipKeys =
+      saved && saved.fingerprint === fingerprint && (resume || saved.completedKeys.length > 0)
+        ? new Set(saved.completedKeys)
+        : new Set<string>();
+
     setSavingAssigns(true);
+    setAssignReport(null);
+    setAssignProgress({ done: skipKeys.size, total: validRows.length, succeeded: 0, skipped: skipKeys.size, failed: 0, phase: 'Menyiapkan impor pembagian' });
     try {
-      const nextAssignments = await importAssignmentsFromPreview({
+      const result = await importAssignmentsFromPreview({
         periodId: period.id,
         rows: validRows,
         members,
         existingAssignments: assignments,
         existingResponses: responses,
         replaceExisting: assignReplace,
+        skipKeys,
+        onProgress: (p) => setAssignProgress(p),
+        onChunkDone: (completedKeys, failed) => {
+          saveBulkCheckpoint({
+            periodId: period.id,
+            jobType: 'assignments_csv',
+            fingerprint,
+            total: validRows.length,
+            completedKeys,
+            failed,
+          });
+        },
       });
       clearMemberRatersCache();
-      setAssignPreview(null);
-      setAssignCsvText('');
       if (onPatchData) {
         onPatchData((prev) => ({
           ...prev,
           period: {
             ...prev.period,
-            assignmentCount: nextAssignments.length,
+            assignmentCount: result.nextAssignments.length,
           },
-          assignments: nextAssignments,
+          assignments: result.nextAssignments,
         }));
       } else {
         await onRefresh();
       }
-      onNotify('success', `${validRows.length} pembagian penilai-dinilai berhasil disimpan.`);
+      if (result.failed.length > 0) {
+        setAssignReport({
+          succeeded: result.succeeded,
+          skipped: result.skipped,
+          failed: result.failed,
+        });
+        onNotify(
+          'error',
+          `${result.failed.length} pembagian gagal disimpan. Klik "Lanjutkan" untuk mengulang bagian yang gagal.`
+        );
+      } else {
+        clearBulkCheckpoint(period.id, 'assignments_csv');
+        setAssignPreview(null);
+        setAssignCsvText('');
+        setAssignReport(null);
+        const extraSkip = result.skipped > 0 ? ` (${result.skipped} dilewati karena sudah tersimpan sebelumnya)` : '';
+        onNotify('success', `${result.succeeded} pembagian penilai-dinilai berhasil disimpan${extraSkip}.`);
+      }
     } catch (err) {
       onNotify('error', formatReadableError(err));
     } finally {
       setSavingAssigns(false);
+      setAssignProgress(null);
     }
   };
 
   const openAddMember = () => {
     const used = new Set(members.map((m) => m.code));
-    const code = generateRandom5DigitCode(used);
+    const code = generateRandomAccessCode(used);
     setEditingMember(null);
     setMCode(code);
     setMName('');
@@ -416,6 +515,7 @@ export function AdminDataTab({
     setMWhatsapp('');
     setMKategori('staf');
     setMEventIds([]);
+    setMJoinDate('');
     setMActive(true);
     setMInitialSnapshot(
       JSON.stringify({
@@ -428,6 +528,7 @@ export function AdminDataTab({
         wa: '',
         kategori: 'staf',
         eventIds: [],
+        joinDate: '',
         active: true,
       })
     );
@@ -437,6 +538,7 @@ export function AdminDataTab({
   const openEditMember = (m: AdminMember) => {
     const cat = getMemberCategory(m);
     const evIds = cat === 'staf' ? getMemberEventIds(m) : [];
+    const jDate = m.joinDate ?? '';
     setEditingMember(m);
     setMCode(m.code);
     setMName(m.name);
@@ -447,6 +549,7 @@ export function AdminDataTab({
     setMWhatsapp(m.whatsapp ?? '');
     setMKategori(cat);
     setMEventIds(evIds);
+    setMJoinDate(jDate);
     setMActive(m.active);
     setMInitialSnapshot(
       JSON.stringify({
@@ -459,6 +562,7 @@ export function AdminDataTab({
         wa: m.whatsapp ?? '',
         kategori: cat,
         eventIds: [...evIds].sort(),
+        joinDate: jDate,
         active: m.active,
       })
     );
@@ -486,6 +590,7 @@ export function AdminDataTab({
           whatsapp: mWhatsapp.trim(),
           kategori: mKategori,
           eventIds: mKategori === 'staf' ? mEventIds : [],
+          joinDate: mJoinDate.trim(),
           active: mActive,
         },
         allMembers: members,
@@ -534,6 +639,7 @@ export function AdminDataTab({
           whatsapp: m.whatsapp ?? '',
           kategori: getMemberCategory(m),
           eventIds: getMemberEventIds(m),
+          joinDate: m.joinDate ?? '',
           active: !m.active,
         },
         allMembers: members,
@@ -770,10 +876,16 @@ export function AdminDataTab({
                       <button
                         type="button"
                         disabled={savingMembers}
-                        onClick={() => setMemberPreview(null)}
+                        onClick={() => {
+                          if (memberReport?.failed.length) {
+                            clearBulkCheckpoint(period.id, 'members_csv');
+                          }
+                          setMemberReport(null);
+                          setMemberPreview(null);
+                        }}
                         className="min-h-[40px] px-4 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-sm font-medium text-[#334E68] cursor-pointer disabled:opacity-50"
                       >
-                        Batal
+                        {memberReport?.failed.length ? 'Tutup & Reset' : 'Batal'}
                       </button>
                       <button
                         type="button"
@@ -781,10 +893,14 @@ export function AdminDataTab({
                           savingMembers ||
                           memberPreview.rows.filter((r) => r.errors.length === 0).length === 0
                         }
-                        onClick={handleSaveMembersCsv}
+                        onClick={() => handleSaveMembersCsv(Boolean(memberReport?.failed.length))}
                         className="min-h-[40px] px-5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
                       >
-                        {savingMembers ? 'Menyimpan...' : 'Simpan Baris Valid'}
+                        {savingMembers
+                          ? `Menyimpan ${memberProgress ? `${memberProgress.done}/${memberProgress.total}` : '...'}`
+                          : memberReport?.failed.length
+                            ? `Lanjutkan (${memberReport.failed.length} gagal)`
+                            : 'Simpan Baris Valid'}
                       </button>
                     </div>
                   </div>
@@ -807,7 +923,36 @@ export function AdminDataTab({
                   <span>{memberPreview.headerError}</span>
                 </div>
               ) : memberPreview ? (
-                <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
+                <div className="space-y-3">
+                  {memberProgress && (
+                    <div className="p-3 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] space-y-1.5 text-xs text-[#0F766E]">
+                      <div className="flex items-center justify-between font-semibold tabular-nums">
+                        <span>{memberProgress.phase}...</span>
+                        <span>{memberProgress.done}/{memberProgress.total}</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[#CCFBF1] overflow-hidden">
+                        <div
+                          className="h-full bg-[#0D9488] transition-all"
+                          style={{ width: `${memberProgress.total > 0 ? Math.min(100, Math.round((memberProgress.done / memberProgress.total) * 100)) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {memberReport && memberReport.failed.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-2 text-xs text-[#991B1B]">
+                      <div className="font-semibold">
+                        Sebagian belum tersimpan: {memberReport.succeeded} berhasil, {memberReport.skipped} dilewati, {memberReport.failed.length} gagal. Klik <em>Lanjutkan</em> untuk mencoba ulang bagian yang gagal saja (tanpa duplikat).
+                      </div>
+                      <ul className="max-h-32 overflow-y-auto list-disc pl-4 space-y-0.5">
+                        {memberReport.failed.map((f) => (
+                          <li key={f.id}>
+                            <strong>{f.label}:</strong> {f.error}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
                   <table className="w-full text-left text-xs sm:text-sm border-collapse">
                     <thead className="bg-[#F8FAFC] sticky top-0 border-b border-[#DCE3EC]">
                       <tr>
@@ -816,6 +961,7 @@ export function AdminDataTab({
                         <th className="py-2.5 px-3 font-semibold text-[#334E68]">Nama</th>
                         <th className="py-2.5 px-3 font-semibold text-[#334E68]">Kategori</th>
                         <th className="py-2.5 px-3 font-semibold text-[#334E68]">Event</th>
+                        <th className="py-2.5 px-3 font-semibold text-[#334E68]">Tgl Gabung</th>
                         <th className="py-2.5 px-3 font-semibold text-[#334E68]">Dept / Divisi</th>
                         <th className="py-2.5 px-3 font-semibold text-[#334E68]">Validasi</th>
                       </tr>
@@ -831,6 +977,9 @@ export function AdminDataTab({
                           </td>
                           <td className="py-2.5 px-3 text-[#4A607A]">
                             {r.eventNames.length > 0 ? r.eventNames.join(', ') : r.eventRaw || '—'}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-xs text-[#4A607A] whitespace-nowrap">
+                            {r.joinDate || 'Sejak awal'}
                           </td>
                           <td className="py-2.5 px-3 text-[#4A607A]">
                             {r.departemen}
@@ -849,6 +998,7 @@ export function AdminDataTab({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ) : null}
             </Modal>
@@ -939,10 +1089,16 @@ export function AdminDataTab({
                       <button
                         type="button"
                         disabled={savingAssigns}
-                        onClick={() => setAssignPreview(null)}
+                        onClick={() => {
+                          if (assignReport?.failed.length) {
+                            clearBulkCheckpoint(period.id, 'assignments_csv');
+                          }
+                          setAssignReport(null);
+                          setAssignPreview(null);
+                        }}
                         className="min-h-[40px] px-4 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-sm font-medium text-[#334E68] cursor-pointer disabled:opacity-50"
                       >
-                        Batal
+                        {assignReport?.failed.length ? 'Tutup & Reset' : 'Batal'}
                       </button>
                       <button
                         type="button"
@@ -950,10 +1106,14 @@ export function AdminDataTab({
                           savingAssigns ||
                           assignPreview.rows.filter((r) => r.errors.length === 0).length === 0
                         }
-                        onClick={handleSaveAssignsCsv}
+                        onClick={() => handleSaveAssignsCsv(Boolean(assignReport?.failed.length))}
                         className="min-h-[40px] px-5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
                       >
-                        {savingAssigns ? 'Menyimpan...' : 'Simpan Pembagian Valid'}
+                        {savingAssigns
+                          ? `Menyimpan ${assignProgress ? `${assignProgress.done}/${assignProgress.total}` : '...'}`
+                          : assignReport?.failed.length
+                            ? `Lanjutkan (${assignReport.failed.length} gagal)`
+                            : 'Simpan Pembagian Valid'}
                       </button>
                     </div>
                   </div>
@@ -976,7 +1136,36 @@ export function AdminDataTab({
                   <span>{assignPreview.headerError}</span>
                 </div>
               ) : assignPreview ? (
-                <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
+                <div className="space-y-3">
+                  {assignProgress && (
+                    <div className="p-3 rounded-xl bg-[#F0FDFA] border border-[#99F6E4] space-y-1.5 text-xs text-[#0F766E]">
+                      <div className="flex items-center justify-between font-semibold tabular-nums">
+                        <span>{assignProgress.phase}...</span>
+                        <span>{assignProgress.done}/{assignProgress.total}</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[#CCFBF1] overflow-hidden">
+                        <div
+                          className="h-full bg-[#0D9488] transition-all"
+                          style={{ width: `${assignProgress.total > 0 ? Math.min(100, Math.round((assignProgress.done / assignProgress.total) * 100)) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {assignReport && assignReport.failed.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-2 text-xs text-[#991B1B]">
+                      <div className="font-semibold">
+                        Sebagian belum tersimpan: {assignReport.succeeded} berhasil, {assignReport.skipped} dilewati, {assignReport.failed.length} gagal. Klik <em>Lanjutkan</em> untuk mencoba ulang bagian yang gagal saja (tanpa duplikat).
+                      </div>
+                      <ul className="max-h-32 overflow-y-auto list-disc pl-4 space-y-0.5">
+                        {assignReport.failed.map((f) => (
+                          <li key={f.id}>
+                            <strong>{f.label}:</strong> {f.error}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
                   <table className="w-full text-left text-xs sm:text-sm border-collapse">
                     <thead className="bg-[#F8FAFC] sticky top-0 border-b border-[#DCE3EC]">
                       <tr>
@@ -1007,6 +1196,7 @@ export function AdminDataTab({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ) : null}
             </Modal>
@@ -1045,7 +1235,7 @@ export function AdminDataTab({
             open={showMemberForm}
             onClose={() => setShowMemberForm(false)}
             title={editingMember ? 'Ubah Data Anggota' : 'Tambah Anggota Baru'}
-            subtitle={editingMember ? `${editingMember.name} · Kode ${editingMember.code}` : 'Isi identitas dan kode akses 5 digit.'}
+            subtitle={editingMember ? `${editingMember.name} · Kode ${editingMember.code}` : 'Isi identitas dan kode akses XXXX-XXXX-XXXX.'}
             size="2xl"
             busy={savingSingleMember}
             isDirty={memberFormDirty}
@@ -1084,13 +1274,14 @@ export function AdminDataTab({
             <form id="member-edit-form" onSubmit={handleSaveSingleMember} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-[14px] font-semibold text-[#0F2544] mb-1">Kode 5 Digit *</label>
+                  <label className="block text-[14px] font-semibold text-[#0F2544] mb-1">Kode Akses (XXXX-XXXX-XXXX) *</label>
                   <input
                     required
-                    maxLength={5}
+                    maxLength={24}
                     value={mCode}
-                    onChange={(e) => setMCode(e.target.value.replace(/\D/g, '').slice(0, 5))}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white font-mono text-[16px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
+                    onChange={(e) => setMCode(e.target.value.replace(/[^a-zA-Z0-9\s-]/g, '').toUpperCase().slice(0, 24))}
+                    placeholder="7K3M-9P2X-4W8Q"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white font-mono text-[15px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
                   />
                 </div>
                 <div>
@@ -1135,7 +1326,7 @@ export function AdminDataTab({
                     className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white text-[16px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
                   />
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-[14px] font-semibold text-[#0F2544] mb-1">
                     WhatsApp (opsional)
                   </label>
@@ -1147,6 +1338,20 @@ export function AdminDataTab({
                     placeholder="081234567890"
                     className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white font-mono text-[16px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
                   />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-semibold text-[#0F2544] mb-1">
+                    Tanggal Bergabung (opsional)
+                  </label>
+                  <input
+                    type="date"
+                    value={mJoinDate}
+                    onChange={(e) => setMJoinDate(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white text-[15px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
+                  />
+                  <p className="mt-1 text-[11px] text-[#64748B]">
+                    Kosong = sejak awal periode. Pertemuan sebelum tanggal ini tidak dihitung.
+                  </p>
                 </div>
                 <div className="sm:col-span-2 pt-2 border-t border-[#E2E8F0]">
                   <label className="block text-[14px] font-semibold text-[#0F2544] mb-1.5">
@@ -1323,6 +1528,11 @@ export function AdminDataTab({
                             <p className="text-[#64748B] mt-0.5">
                               {cat !== 'staf' ? '—' : evNames.length > 0 ? evNames.join(', ') : 'Tanpa event'}
                             </p>
+                            {m.joinDate && (
+                              <p className="text-[11px] text-[#0F766E] mt-0.5 font-mono">
+                                Gabung: {m.joinDate}
+                              </p>
+                            )}
                           </td>
                           <td className="py-3 px-4 hidden md:table-cell text-xs text-[#4A607A]">
                             {m.department || '—'}

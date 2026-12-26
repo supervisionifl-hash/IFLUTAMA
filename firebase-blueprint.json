@@ -70,6 +70,10 @@
           "type": "array",
           "description": "Daftar pertanyaan custom (skala 1-5 atau teks bebas, maks 40 item)."
         },
+        "scaleQuestionIds": {
+          "type": "array",
+          "description": "Daftar ID pertanyaan skala berurutan untuk validasi map scores di Firestore rules (1-40 item)."
+        },
         "openQuestion": {
           "type": "string",
           "minLength": 0,
@@ -117,8 +121,9 @@
         "code": {
           "type": "string",
           "minLength": 5,
-          "maxLength": 5,
-          "pattern": "^[0-9]{5}$"
+          "maxLength": 14,
+          "pattern": "^([23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{4}|[0-9]{5})$",
+          "description": "Kode akses 12 karakter acak berformat XXXX-XXXX-XXXX (atau kode lama 5 digit sebelum migrasi)."
         },
         "codeHash": {
           "type": "string",
@@ -317,7 +322,7 @@
     },
     "AssessmentResponse": {
       "title": "AssessmentResponse",
-      "description": "Jawaban penilaian satu pasangan (map answers dinamis untuk pertanyaan skala/teks serta kolom komentar). ID dokumen sama dengan assignmentId agar hanya bisa dikirim sekali.",
+      "description": "Jawaban penilaian satu pasangan (map scores berisi tepat semua ID pertanyaan skala dengan nilai bulat 1-5 serta komentar 3-3000 karakter). Data lama (answers/q1..q12) tetap terbaca admin. ID dokumen sama dengan assignmentId agar hanya bisa dikirim sekali.",
       "type": "object",
       "properties": {
         "assignmentId": {
@@ -348,26 +353,14 @@
           "maxLength": 64,
           "pattern": "^[a-f0-9]{64}$"
         },
-        "answers": {
+        "scores": {
           "type": "object",
-          "description": "Peta dinamis id pertanyaan ke nilai integer skala (1-5) atau string jawaban teks."
+          "description": "Peta tepat seluruh ID pertanyaan skala periode ke integer 1-5 tanpa kunci tambahan."
         },
-        "q1": { "type": "integer" },
-        "q2": { "type": "integer" },
-        "q3": { "type": "integer" },
-        "q4": { "type": "integer" },
-        "q5": { "type": "integer" },
-        "q6": { "type": "integer" },
-        "q7": { "type": "integer" },
-        "q8": { "type": "integer" },
-        "q9": { "type": "integer" },
-        "q10": { "type": "integer" },
-        "q11": { "type": "integer" },
-        "q12": { "type": "integer" },
         "comment": {
           "type": "string",
-          "minLength": 0,
-          "maxLength": 5000
+          "minLength": 3,
+          "maxLength": 3000
         },
         "submittedAt": {
           "type": "string",
@@ -380,6 +373,7 @@
         "evaluateeId",
         "relationship",
         "codeHash",
+        "scores",
         "comment",
         "submittedAt"
       ]

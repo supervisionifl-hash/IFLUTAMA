@@ -21,6 +21,7 @@ import {
   getMeetingParticipants,
   getMemberCategory,
   getMemberEventIds,
+  isMeetingBeforeJoinDate,
   MEMBER_CATEGORY_LABELS,
   sortEvents,
   sortMeetings,
@@ -66,6 +67,7 @@ interface EntryDraft {
   attendance: string;
   activeness: string;
   present: boolean;
+  excluded: boolean;
 }
 
 export function AdminMeetingsSubTab({
@@ -181,6 +183,7 @@ export function AdminMeetingsSubTab({
             ? String(existing.activeness).replace('.', ',')
             : '',
         present: existing?.present === true,
+        excluded: existing?.excluded === true,
       };
     }
     setEntryDrafts(nextDrafts);
@@ -513,8 +516,11 @@ export function AdminMeetingsSubTab({
     setEntryDrafts((prev) => {
       const next = { ...prev };
       for (const p of activeParticipants) {
+        if (activeMeeting && isMeetingBeforeJoinDate(p, activeMeeting)) continue;
+        const curr = next[p.id] ?? { attendance: '', activeness: '', present: false, excluded: false };
+        if (curr.excluded) continue;
         next[p.id] = {
-          ...(next[p.id] ?? { attendance: '', activeness: '', present: false }),
+          ...curr,
           [field]: raw.trim(),
         };
       }
@@ -527,7 +533,11 @@ export function AdminMeetingsSubTab({
     const nextEntries: Record<string, MeetingAttendanceEntry> = { ...(activeMeeting.entries ?? {}) };
 
     for (const p of activeParticipants) {
-      const d = entryDrafts[p.id] ?? { attendance: '', activeness: '', present: false };
+      const d = entryDrafts[p.id] ?? { attendance: '', activeness: '', present: false, excluded: false };
+      if (d.excluded) {
+        nextEntries[p.id] = { attendance: null, activeness: null, present: null, excluded: true };
+        continue;
+      }
       if (activeMeeting.sifat === 'wajib') {
         const att = parseInputScore(d.attendance, `Kehadiran ${p.name}`);
         if (att.err) {
@@ -539,9 +549,19 @@ export function AdminMeetingsSubTab({
           onNotify('error', act.err);
           return;
         }
-        nextEntries[p.id] = { attendance: att.value, activeness: act.value, present: null };
+        nextEntries[p.id] = {
+          attendance: att.value,
+          activeness: act.value,
+          present: null,
+          excluded: false,
+        };
       } else {
-        nextEntries[p.id] = { attendance: null, activeness: null, present: d.present };
+        nextEntries[p.id] = {
+          attendance: null,
+          activeness: null,
+          present: d.present,
+          excluded: false,
+        };
       }
     }
 
@@ -615,26 +635,38 @@ export function AdminMeetingsSubTab({
       for (const r of valid) {
         const mid = r.memberId!;
         if (activeMeeting.sifat === 'wajib') {
-          nextEntries[mid] = {
-            attendance: r.attendance,
-            activeness: r.activeness,
-            present: null,
-          };
+          const prevExcluded = activeMeeting.entries?.[mid]?.excluded === true;
+          const keepExcluded = prevExcluded && r.attendance === null && r.activeness === null;
+          nextEntries[mid] = keepExcluded
+            ? { attendance: null, activeness: null, present: null, excluded: true }
+            : {
+                attendance: r.attendance,
+                activeness: r.activeness,
+                present: null,
+                excluded: false,
+              };
           nextDrafts[mid] = {
             attendance: r.attendance !== null ? String(r.attendance).replace('.', ',') : '',
             activeness: r.activeness !== null ? String(r.activeness).replace('.', ',') : '',
             present: false,
+            excluded: keepExcluded,
           };
         } else {
-          nextEntries[mid] = {
-            attendance: null,
-            activeness: null,
-            present: r.present === true,
-          };
+          const prevExcluded = activeMeeting.entries?.[mid]?.excluded === true;
+          const keepExcluded = prevExcluded && !r.present;
+          nextEntries[mid] = keepExcluded
+            ? { attendance: null, activeness: null, present: null, excluded: true }
+            : {
+                attendance: null,
+                activeness: null,
+                present: r.present === true,
+                excluded: false,
+              };
           nextDrafts[mid] = {
             attendance: '',
             activeness: '',
             present: r.present === true,
+            excluded: keepExcluded,
           };
         }
       }
@@ -1357,7 +1389,10 @@ export function AdminMeetingsSubTab({
                     setEntryDrafts((prev) => {
                       const next = { ...prev };
                       for (const p of activeParticipants) {
-                        next[p.id] = { attendance: '', activeness: '', present: true };
+                        if (isMeetingBeforeJoinDate(p, activeMeeting)) continue;
+                        const curr = next[p.id] ?? { attendance: '', activeness: '', present: false, excluded: false };
+                        if (curr.excluded) continue;
+                        next[p.id] = { ...curr, attendance: '', activeness: '', present: true };
                       }
                       return next;
                     });
@@ -1372,7 +1407,10 @@ export function AdminMeetingsSubTab({
                     setEntryDrafts((prev) => {
                       const next = { ...prev };
                       for (const p of activeParticipants) {
-                        next[p.id] = { attendance: '', activeness: '', present: false };
+                        if (isMeetingBeforeJoinDate(p, activeMeeting)) continue;
+                        const curr = next[p.id] ?? { attendance: '', activeness: '', present: false, excluded: false };
+                        if (curr.excluded) continue;
+                        next[p.id] = { ...curr, attendance: '', activeness: '', present: false };
                       }
                       return next;
                     });
@@ -1509,15 +1547,25 @@ export function AdminMeetingsSubTab({
                       ) : (
                         <th className="py-2.5 px-3 font-semibold text-[#334E68] text-center">Hadir</th>
                       )}
+                      <th className="py-2.5 px-3 font-semibold text-[#334E68] text-center">Dikecualikan</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EDF2F7]">
                     {activeParticipants.map((p) => {
-                      const d = entryDrafts[p.id] ?? { attendance: '', activeness: '', present: false };
+                      const d = entryDrafts[p.id] ?? { attendance: '', activeness: '', present: false, excluded: false };
+                      const beforeJoin = isMeetingBeforeJoinDate(p, activeMeeting);
+                      const disabledInput = d.excluded || beforeJoin;
                       return (
-                        <tr key={p.id} className="hover:bg-[#F8FAFC]">
+                        <tr key={p.id} className={disabledInput ? 'bg-[#F8FAFC] opacity-75' : 'hover:bg-[#F8FAFC]'}>
                           <td className="py-2 px-3 font-mono text-xs text-[#4A607A]">{p.code}</td>
-                          <td className="py-2 px-3 font-semibold text-[#0F2544]">{p.name}</td>
+                          <td className="py-2 px-3 font-semibold text-[#0F2544]">
+                            <div>{p.name}</div>
+                            {beforeJoin && (
+                              <div className="text-[11px] font-medium text-[#64748B]">
+                                Sebelum bergabung ({p.joinDate}) — tidak dihitung
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2 px-3 text-xs text-[#64748B]">
                             {MEMBER_CATEGORY_LABELS[getMemberCategory(p)]}
                           </td>
@@ -1527,39 +1575,42 @@ export function AdminMeetingsSubTab({
                                 <input
                                   type="text"
                                   inputMode="decimal"
-                                  placeholder="0*"
-                                  value={d.attendance}
+                                  disabled={disabledInput}
+                                  placeholder={disabledInput ? '-' : '0*'}
+                                  value={disabledInput ? '' : d.attendance}
                                   onChange={(e) =>
                                     setEntryDrafts((prev) => ({
                                       ...prev,
                                       [p.id]: { ...d, attendance: e.target.value },
                                     }))
                                   }
-                                  className="w-24 min-h-[34px] px-2.5 text-right rounded-lg border border-[#CBD5E1] bg-white font-mono text-sm"
+                                  className="w-24 min-h-[34px] px-2.5 text-right rounded-lg border border-[#CBD5E1] bg-white disabled:bg-[#F1F5F9] font-mono text-sm"
                                 />
                               </td>
                               <td className="py-2 px-3 text-right">
                                 <input
                                   type="text"
                                   inputMode="decimal"
-                                  placeholder="0*"
-                                  value={d.activeness}
+                                  disabled={disabledInput}
+                                  placeholder={disabledInput ? '-' : '0*'}
+                                  value={disabledInput ? '' : d.activeness}
                                   onChange={(e) =>
                                     setEntryDrafts((prev) => ({
                                       ...prev,
                                       [p.id]: { ...d, activeness: e.target.value },
                                     }))
                                   }
-                                  className="w-24 min-h-[34px] px-2.5 text-right rounded-lg border border-[#CBD5E1] bg-white font-mono text-sm"
+                                  className="w-24 min-h-[34px] px-2.5 text-right rounded-lg border border-[#CBD5E1] bg-white disabled:bg-[#F1F5F9] font-mono text-sm"
                                 />
                               </td>
                             </>
                           ) : (
                             <td className="py-2 px-3 text-center">
-                              <label className="inline-flex items-center gap-2 cursor-pointer">
+                              <label className={`inline-flex items-center gap-2 ${disabledInput ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
                                 <input
                                   type="checkbox"
-                                  checked={d.present}
+                                  disabled={disabledInput}
+                                  checked={!disabledInput && d.present}
                                   onChange={(e) =>
                                     setEntryDrafts((prev) => ({
                                       ...prev,
@@ -1569,11 +1620,32 @@ export function AdminMeetingsSubTab({
                                   className="w-4 h-4 accent-[#0D9488]"
                                 />
                                 <span className="text-xs font-medium text-[#334E68]">
-                                  {d.present ? 'Hadir (100/100)' : 'Tidak (-)'}
+                                  {beforeJoin ? '-' : d.excluded ? '-' : d.present ? 'Hadir (100/100)' : 'Tidak (-)'}
                                 </span>
                               </label>
                             </td>
                           )}
+                          <td className="py-2 px-3 text-center">
+                            <input
+                              type="checkbox"
+                              disabled={beforeJoin}
+                              checked={d.excluded}
+                              aria-label={`Kecualikan ${p.name}`}
+                              onChange={(e) =>
+                                setEntryDrafts((prev) => ({
+                                  ...prev,
+                                  [p.id]: {
+                                    ...d,
+                                    excluded: e.target.checked,
+                                    attendance: e.target.checked ? '' : d.attendance,
+                                    activeness: e.target.checked ? '' : d.activeness,
+                                    present: e.target.checked ? false : d.present,
+                                  },
+                                }))
+                              }
+                              className="w-4 h-4 accent-[#B45309] cursor-pointer disabled:cursor-not-allowed"
+                            />
+                          </td>
                         </tr>
                       );
                     })}

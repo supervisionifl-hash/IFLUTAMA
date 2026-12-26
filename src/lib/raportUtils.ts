@@ -42,7 +42,6 @@ import {
   getResponseScaleMean,
   normalizeCodeString,
   parseCsvMatrix,
-  sha256Hex,
 } from './utils';
 
 export const DEFAULT_GRADE_THRESHOLDS: GradeThreshold[] = [
@@ -57,13 +56,13 @@ export const DEFAULT_BELOW_THRESHOLD_LABEL = 'Sangat Kurang';
 export const DEFAULT_RAPORT_CONFIG: RaportConfig = {
   useEqualWeights: true,
   weights: { kpi: 33.34, attendance: 33.33, peer: 33.33 },
+  missingComponentMode: 'divide_filled',
   gradeThresholds: DEFAULT_GRADE_THRESHOLDS,
   belowThresholdLabel: DEFAULT_BELOW_THRESHOLD_LABEL,
   kpiDriveUrl: '',
   attendanceDriveUrl: '',
   departmentLinks: {},
   generalAttachments: [],
-  requireOtpForEmailMembers: false,
 };
 
 export const DEFAULT_LOGO_CONFIG: LogoDisplayConfig = {
@@ -223,16 +222,6 @@ export function shuffleSecure<T>(items: T[]): T[] {
   return copy;
 }
 
-export async function hashRaportOtp(periodId: string, codeHash: string, otp: string): Promise<string> {
-  return sha256Hex(`IFL_OTP_V1:${periodId}:${codeHash}:${otp.trim()}`);
-}
-
-export function generate6DigitOtp(): string {
-  const buf = new Uint32Array(1);
-  crypto.getRandomValues(buf);
-  return String(buf[0] % 1000000).padStart(6, '0');
-}
-
 export function resolveDriveLinks(department: string, config: RaportConfig): DepartmentDriveLinks {
   const deptKey = Object.keys(config.departmentLinks || {}).find(
     (k) => k.trim().toLowerCase() === department.trim().toLowerCase()
@@ -369,6 +358,7 @@ export function hasUnpublishedRaportChanges(
     return true;
   }
   if (!sameScore(computed.peerOverrideScore, published.peerOverrideScore)) return true;
+  if ((computed.missingComponentMode ?? 'divide_filled') !== (published.missingComponentMode ?? 'divide_filled')) return true;
   if (!sameScore(computed.finalScore, published.finalScore)) return true;
   if (computed.grade !== published.grade) return true;
   const pubAtts = getSnapshotAttachments(published);
@@ -505,9 +495,9 @@ export function computeRaportForMember(params: {
   const peerOverridden = peerOverrideScore !== null;
   const peerScore = peerOverridden ? peerOverrideScore : peerAutoScore;
 
-  const peerItemAverages: PeerItemAverage[] = scaleItems.map((item) => {
+  const peerItemAverages: PeerItemAverage[] = scaleItems.map((item, idx) => {
     const vals = memberResponses
-      .map((r) => getResponseAnswer(r, item))
+      .map((r) => getResponseAnswer(r, item, idx))
       .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
     const avg = vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
     return {
@@ -535,7 +525,8 @@ export function computeRaportForMember(params: {
     }
   }
 
-  // Availability & weights (missing components are NEVER counted as 0!)
+  // Availability & weights according to per-period missingComponentMode (C4)
+  const missingMode = config.missingComponentMode === 'divide_3' ? 'divide_3' : 'divide_filled';
   const available: Array<'kpi' | 'attendance' | 'peer'> = [];
   const missing: string[] = [];
   if (kpiScore !== null) available.push('kpi');
@@ -553,18 +544,37 @@ export function computeRaportForMember(params: {
         peer: Math.max(0, config.weights.peer),
       };
 
+  const totalRawWeight = rawWeight.kpi + rawWeight.attendance + rawWeight.peer;
   const availableWeightSum = available.reduce((s, key) => s + rawWeight[key], 0);
   const normalizedWeights: RaportWeights = { kpi: 0, attendance: 0, peer: 0 };
-  if (availableWeightSum > 0) {
+
+  let finalScore: number | null = null;
+  const formulaParts: string[] = [];
+
+  if (missingMode === 'divide_3') {
+    if (available.length > 0 && totalRawWeight > 0) {
+      normalizedWeights.kpi = (rawWeight.kpi / totalRawWeight) * 100;
+      normalizedWeights.attendance = (rawWeight.attendance / totalRawWeight) * 100;
+      normalizedWeights.peer = (rawWeight.peer / totalRawWeight) * 100;
+
+      const kVal = kpiScore ?? 0;
+      const aVal = attendanceComponent ?? 0;
+      const pVal = peerScore ?? 0;
+
+      const wk = rawWeight.kpi / totalRawWeight;
+      const wa = rawWeight.attendance / totalRawWeight;
+      const wp = rawWeight.peer / totalRawWeight;
+
+      const weightedSum = kVal * wk + aVal * wa + pVal * wp;
+      if (wk > 0) formulaParts.push(`(${formatRaportScore(kVal)} × ${formatWeightPct(wk * 100, config.useEqualWeights)})`);
+      if (wa > 0) formulaParts.push(`(${formatRaportScore(aVal)} × ${formatWeightPct(wa * 100, config.useEqualWeights)})`);
+      if (wp > 0) formulaParts.push(`(${formatRaportScore(pVal)} × ${formatWeightPct(wp * 100, config.useEqualWeights)})`);
+      finalScore = truncate2(weightedSum);
+    }
+  } else if (available.length > 0 && availableWeightSum > 0) {
     for (const key of available) {
       normalizedWeights[key] = (rawWeight[key] / availableWeightSum) * 100;
     }
-  }
-
-  let finalScore: number | null = null;
-  let formulaParts: string[] = [];
-
-  if (available.length > 0 && availableWeightSum > 0) {
     let weightedSum = 0;
     if (kpiScore !== null && rawWeight.kpi > 0) {
       const w = rawWeight.kpi / availableWeightSum;
@@ -620,6 +630,7 @@ export function computeRaportForMember(params: {
       : { ...config.weights },
     normalizedWeights,
     useEqualWeights: config.useEqualWeights,
+    missingComponentMode: missingMode,
     formulaText,
     finalScore,
     grade,
@@ -635,9 +646,8 @@ export function buildPublishedSnapshot(params: {
   branding: AppBranding;
   existing?: PublishedRaport;
   publishedBy: string;
-  manualUnlocked: boolean;
 }): Omit<PublishedRaport, 'publishedAt'> {
-  const { computed, period, config, branding, existing, publishedBy, manualUnlocked } = params;
+  const { computed, period, config, branding, existing, publishedBy } = params;
   const hasEmail = Boolean(
     computed.member.email?.trim() &&
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(computed.member.email.trim())
@@ -657,10 +667,6 @@ export function buildPublishedSnapshot(params: {
     hasEmail,
     status: 'published',
     version: (existing?.version ?? 0) + 1,
-    otpRequired: config.requireOtpForEmailMembers && hasEmail,
-    manualUnlocked: Boolean(manualUnlocked),
-    otpHash: existing?.otpHash ?? '',
-    otpExpiresAt: existing?.otpExpiresAt ?? 0,
     kpiScore: computed.kpiScore,
     kpiMonthly: cleanKpiMonthlySnapshot(computed.kpiMonthly),
     attendanceRaw: computed.attendanceRaw,
@@ -680,6 +686,7 @@ export function buildPublishedSnapshot(params: {
     configuredWeights: computed.configuredWeights,
     normalizedWeights: computed.normalizedWeights,
     useEqualWeights: computed.useEqualWeights,
+    missingComponentMode: computed.missingComponentMode ?? 'divide_filled',
     incompleteData: computed.incompleteData,
     missingComponents: computed.missingComponents,
     formulaText: computed.formulaText,
@@ -763,7 +770,7 @@ export function parseAndValidateKpiCsv(
     };
   }
 
-  const byCode = new Map(members.map((m) => [m.code.trim(), m]));
+  const byCode = new Map(members.map((m) => [normalizeCodeString(m.code), m]));
   const seenCodes = new Set<string>();
   const parsed: ParsedKpiCsvRow[] = [];
   let errorCount = 0;
@@ -892,7 +899,7 @@ export function parseAndValidateAttendanceCsv(
     };
   }
 
-  const byCode = new Map(members.map((m) => [m.code.trim(), m]));
+  const byCode = new Map(members.map((m) => [normalizeCodeString(m.code), m]));
   const seenCodes = new Set<string>();
   const parsed: ParsedAttendanceCsvRow[] = [];
   let errorCount = 0;

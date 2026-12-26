@@ -1,6 +1,5 @@
 import {
   arrayRemove,
-  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -20,13 +19,14 @@ import {
   DEFAULT_PERIOD_NAME,
   DEFAULT_QUESTION_ITEMS,
   DEFAULT_QUESTIONS,
+  isPrimaryAdminEmail,
   MEMBER_SESSION_KEY,
   MEMBER_SESSION_TTL_MS,
-  PRIMARY_ADMIN_EMAIL,
 } from './constants';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, formatReadableError, handleFirestoreError, OperationType } from './firebase';
 import { SAMPLE_ASSIGNMENTS, SAMPLE_MEMBERS } from './sampleData';
 import { getMemberCategory, getMemberEventIds } from './attendanceUtils';
+import type { BulkJobFailure, BulkJobProgress, RegenAllPlanItem } from './bulkJobState';
 import type {
   AdminDashboardData,
   AdminMember,
@@ -34,6 +34,7 @@ import type {
   AssessmentResponse,
   AssessmentScores,
   Assignment,
+  AttendanceEvent,
   EmailLog,
   EmailLogStatus,
   MemberCategory,
@@ -51,20 +52,25 @@ import type {
 } from './types';
 import {
   clearLoginAttempts,
-  generateRandom5DigitCode,
+  formatCodeDisplay,
+  generateRandomAccessCode,
   getLoginAttemptState,
   hashMemberCode,
-  isValid5DigitCode,
+  isValidLegacyCode,
+  isValidLoginOrCsvCode,
   isValidWhatsapp,
   makeAssignmentId,
   makeMemberId,
   makeSafeId,
+  normalizeCodeString,
   normalizeWhatsapp,
   recordFailedLoginAttempt,
   syncLegacyPeriodFields,
+  validateComment,
 } from './utils';
 
 const MAX_BATCH_OPS = 380;
+const RESUMABLE_CHUNK_SIZE = 25;
 
 async function commitBatched(ops: Array<(batch: WriteBatch) => void>): Promise<void> {
   for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
@@ -73,6 +79,122 @@ async function commitBatched(ops: Array<(batch: WriteBatch) => void>): Promise<v
     chunk.forEach((op) => op(batch));
     await batch.commit();
   }
+}
+
+interface ResumableItem {
+  key: string;
+  label: string;
+  apply: (batch: WriteBatch) => void;
+}
+
+async function runChunkedResumable(params: {
+  items: ResumableItem[];
+  skipKeys?: Set<string>;
+  phase: string;
+  onProgress?: (p: BulkJobProgress) => void;
+  onChunkDone?: (completedKeys: string[], failed: BulkJobFailure[]) => void;
+}): Promise<{
+  completedKeys: string[];
+  failed: BulkJobFailure[];
+  succeeded: number;
+  skipped: number;
+}> {
+  const { items, skipKeys = new Set<string>(), phase, onProgress, onChunkDone } = params;
+  const completedKeys: string[] = Array.from(skipKeys);
+  const failed: BulkJobFailure[] = [];
+  const pending = items.filter((item) => !skipKeys.has(item.key));
+  const skipped = items.length - pending.length;
+  let succeeded = 0;
+  let processed = skipped;
+
+  const emit = () => {
+    onProgress?.({
+      done: processed,
+      total: items.length,
+      succeeded,
+      skipped,
+      failed: failed.length,
+      phase,
+    });
+  };
+
+  emit();
+
+  for (let i = 0; i < pending.length; i += RESUMABLE_CHUNK_SIZE) {
+    const chunk = pending.slice(i, i + RESUMABLE_CHUNK_SIZE);
+    try {
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        item.apply(batch);
+      }
+      await batch.commit();
+      for (const item of chunk) {
+        completedKeys.push(item.key);
+        succeeded++;
+        processed++;
+      }
+    } catch {
+      // Fallback: commit each item individually so only truly failing items are reported.
+      for (const item of chunk) {
+        try {
+          const single = writeBatch(db);
+          item.apply(single);
+          await single.commit();
+          completedKeys.push(item.key);
+          succeeded++;
+        } catch (err) {
+          failed.push({
+            id: item.key,
+            label: item.label,
+            error: formatReadableError(err),
+          });
+        }
+        processed++;
+      }
+    }
+    onChunkDone?.(completedKeys, failed);
+    emit();
+  }
+
+  return { completedKeys, failed, succeeded, skipped };
+}
+
+/**
+ * Checks each oldHash -> newHash pair and prepares Firestore ops to move any
+ * published raport snapshot to the new hash while updating its internal codeHash
+ * and deleting the old document. Idempotent if already moved.
+ */
+async function buildMovePublishedRaportOps(
+  periodId: string,
+  pairs: Array<{ oldHash: string; newHash: string }>
+): Promise<{
+  opsByOldHash: Map<string, (batch: WriteBatch) => void>;
+  movedCount: number;
+}> {
+  const opsByOldHash = new Map<string, (batch: WriteBatch) => void>();
+  let movedCount = 0;
+  const seen = new Set<string>();
+
+  for (const { oldHash, newHash } of pairs) {
+    if (!oldHash || !newHash || oldHash === newHash || seen.has(oldHash)) continue;
+    seen.add(oldHash);
+    const oldRaportRef = doc(db, 'periods', periodId, 'published_raports', oldHash);
+    const oldRaportSnap = await getDoc(oldRaportRef);
+    if (oldRaportSnap.exists()) {
+      const oldRaportData = oldRaportSnap.data();
+      const newRaportRef = doc(db, 'periods', periodId, 'published_raports', newHash);
+      opsByOldHash.set(oldHash, (batch) => {
+        batch.set(newRaportRef, {
+          ...oldRaportData,
+          codeHash: newHash,
+        });
+        batch.delete(oldRaportRef);
+      });
+      movedCount++;
+    }
+  }
+
+  return { opsByOldHash, movedCount };
 }
 
 // ============================================================
@@ -180,26 +302,26 @@ export async function loginMemberWithCode(rawCode: string): Promise<MemberPortal
     throw new Error('Terlalu banyak percobaan kode salah. Silakan tunggu hingga jeda selesai.');
   }
 
-  const code = rawCode.trim();
-  if (!isValid5DigitCode(code)) {
-    throw new Error('Masukkan tepat 5 digit angka (angka 0 di depan tetap ditulis).');
+  const normalized = normalizeCodeString(rawCode);
+  if (!isValidLoginOrCsvCode(normalized)) {
+    throw new Error('Masukkan kode akses 12 karakter (XXXX-XXXX-XXXX) dengan benar.');
   }
 
   const period = await getActivePeriodInfo();
   if (!period) {
-    throw new Error('Periode penilaian belum disiapkan oleh Supervision & Recruitment (HRD). Silakan hubungi Manajer Supervision & Recruitment, Andika Dwi.');
+    throw new Error('Periode penilaian belum disiapkan. Hubungi Andika Dwi Wicaksono, Manajer Supervision & Recruitment (supervision.ifl@gmail.com).');
   }
 
-  const codeHash = await hashMemberCode(period.id, code);
+  const codeHash = await hashMemberCode(period.id, normalized);
   const bundle = await fetchMemberBundle(period.id, codeHash);
 
   if (!bundle) {
     recordFailedLoginAttempt();
-    throw new Error('Kode tidak ditemukan. Periksa kembali 5 digit kode unik Anda.');
+    throw new Error('Kode tidak ditemukan. Periksa kembali kode akses yang Anda terima.');
   }
 
   if (!bundle.portal.active) {
-    throw new Error('Akun Anda sedang dinonaktifkan pada periode ini. Hubungi Manajer Supervision & Recruitment (HRD), Andika Dwi.');
+    throw new Error('Akun Anda sedang dinonaktifkan pada periode ini. Hubungi Andika Dwi Wicaksono, Manajer Supervision & Recruitment (supervision.ifl@gmail.com).');
   }
 
   clearLoginAttempts();
@@ -212,18 +334,38 @@ export async function submitMemberAssessment(params: {
   codeHash: string;
   portal: MemberPortal;
   assignment: PortalAssignmentItem;
-  answers: Record<string, number | string>;
+  scaleQuestionIds: string[];
+  scores: Record<string, number>;
   comment: string;
+  currentSubmittedIds: string[];
 }): Promise<void> {
-  const { periodId, codeHash, portal, assignment, answers, comment } = params;
+  const {
+    periodId,
+    codeHash,
+    portal,
+    assignment,
+    scaleQuestionIds,
+    scores,
+    comment,
+    currentSubmittedIds,
+  } = params;
   const responseRef = doc(db, 'periods', periodId, 'responses', assignment.assignmentId);
   const progressRef = doc(db, 'periods', periodId, 'portal_progress', codeHash);
   const ratingStatusRef = doc(db, 'periods', periodId, 'rating_status', assignment.assignmentId);
 
-  const sanitizedAnswers: Record<string, number | string> = {};
-  for (const [k, v] of Object.entries(answers)) {
-    if (typeof v === 'number') sanitizedAnswers[k] = Math.trunc(v);
-    else if (typeof v === 'string') sanitizedAnswers[k] = v.trim();
+  const cleanComment = comment.trim();
+  const commentErr = validateComment(cleanComment);
+  if (commentErr) {
+    throw new Error(commentErr);
+  }
+
+  const cleanScores: Record<string, number> = {};
+  for (const qId of scaleQuestionIds) {
+    const val = scores[qId];
+    if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > 5) {
+      throw new Error('Semua pertanyaan skala wajib dijawab dengan nilai bulat 1 sampai 5.');
+    }
+    cleanScores[qId] = val;
   }
 
   const payload: Record<string, unknown> = {
@@ -232,16 +374,23 @@ export async function submitMemberAssessment(params: {
     evaluateeId: assignment.evaluateeId,
     relationship: assignment.relationship,
     codeHash,
-    answers: sanitizedAnswers,
-    comment: comment.trim().slice(0, 5000),
+    scores: cleanScores,
+    comment: cleanComment,
     submittedAt: serverTimestamp(),
   };
+
+  // Explicit append guarantees the newly submitted assignmentId is strictly the LAST element
+  // so Firestore security rules can verify atomic creation with getAfter()/existsAfter().
+  const nextSubmittedIds = [
+    ...currentSubmittedIds.filter((id) => id !== assignment.assignmentId),
+    assignment.assignmentId,
+  ];
 
   try {
     const batch = writeBatch(db);
     batch.set(responseRef, payload);
     batch.update(progressRef, {
-      submittedIds: arrayUnion(assignment.assignmentId),
+      submittedIds: nextSubmittedIds,
       updatedAt: serverTimestamp(),
     });
     // Store ONLY completion flag without timestamp so submission time cannot be inferred
@@ -259,7 +408,7 @@ export async function submitMemberAssessment(params: {
 export async function checkEmailIsAdmin(email: string | null | undefined): Promise<boolean> {
   if (!email) return false;
   const lower = email.trim().toLowerCase();
-  if (lower === PRIMARY_ADMIN_EMAIL.toLowerCase()) return true;
+  if (isPrimaryAdminEmail(lower)) return true;
   try {
     const snap = await getDoc(doc(db, 'admins', lower));
     return snap.exists();
@@ -369,6 +518,7 @@ export async function createPeriod(params: {
       deadline: params.deadline.trim(),
       questions,
       questionItems,
+      scaleQuestionIds: synced.scaleQuestionIds,
       openQuestion,
       memberCount: 0,
       assignmentCount: 0,
@@ -384,16 +534,36 @@ export async function createPeriod(params: {
     }
 
     if (params.cloneMembersFromPeriodId) {
-      const oldMembersSnap = await getDocs(
-        query(collection(db, 'periods', params.cloneMembersFromPeriodId, 'admin_members'), limit(500))
-      );
+      const [oldEventsSnap, oldMembersSnap] = await Promise.all([
+        getDocs(query(collection(db, 'periods', params.cloneMembersFromPeriodId, 'events'), limit(200))),
+        getDocs(query(collection(db, 'periods', params.cloneMembersFromPeriodId, 'admin_members'), limit(1000))),
+      ]);
+
+      const oldEvents = oldEventsSnap.docs.map((d) => d.data() as AttendanceEvent);
+      const eventOps: Array<(batch: WriteBatch) => void> = [];
+      for (const ev of oldEvents) {
+        eventOps.push((batch) => {
+          batch.set(doc(db, 'periods', safeId, 'events', ev.id), {
+            id: ev.id,
+            name: ev.name.trim().slice(0, 120),
+            type: ev.type,
+            order: Math.max(0, Math.min(10000, Math.round(ev.order ?? 0))),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      }
+      if (eventOps.length > 0) {
+        await commitBatched(eventOps);
+      }
+
       const oldMembers = oldMembersSnap.docs.map((d) => d.data() as AdminMember);
       const clonedMembers: AdminMember[] = [];
       const usedCodes = new Set<string>();
       const ops: Array<(batch: WriteBatch) => void> = [];
 
       for (const m of oldMembers) {
-        const newCode = generateRandom5DigitCode(usedCodes);
+        const newCode = generateRandomAccessCode(usedCodes);
         usedCodes.add(newCode);
         const newHash = await hashMemberCode(safeId, newCode);
         const clonedKategori = getMemberCategory(m);
@@ -404,6 +574,7 @@ export async function createPeriod(params: {
           codeHash: newHash,
           kategori: clonedKategori,
           eventIds: clonedEventIds,
+          joinDate: m.joinDate ?? '',
         };
         clonedMembers.push(nextMember);
         ops.push((batch) => {
@@ -419,6 +590,7 @@ export async function createPeriod(params: {
             whatsapp: m.whatsapp ?? '',
             kategori: clonedKategori,
             eventIds: clonedEventIds,
+            joinDate: m.joinDate ?? '',
             active: m.active,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -494,9 +666,11 @@ export async function updatePeriodSettings(
       const synced = syncLegacyPeriodFields(patch.questionItems);
       nextUpdates.questionItems = patch.questionItems;
       nextUpdates.questions = synced.questions;
+      nextUpdates.scaleQuestionIds = synced.scaleQuestionIds;
       nextUpdates.openQuestion = synced.openQuestion;
       localPatch.questionItems = patch.questionItems;
       localPatch.questions = synced.questions;
+      localPatch.scaleQuestionIds = synced.scaleQuestionIds;
       localPatch.openQuestion = synced.openQuestion;
     } else {
       if (patch.questions !== undefined) {
@@ -760,8 +934,29 @@ export async function importMembersFromPreview(params: {
   existingAssignments: Assignment[];
   existingResponses: AssessmentResponse[];
   replaceExisting: boolean;
-}): Promise<{ nextMembers: AdminMember[]; nextAssignments: Assignment[] }> {
-  const { periodId, rows, existingMembers, existingAssignments, existingResponses, replaceExisting } = params;
+  skipKeys?: Set<string>;
+  onProgress?: (p: BulkJobProgress) => void;
+  onChunkDone?: (completedKeys: string[], failed: BulkJobFailure[]) => void;
+}): Promise<{
+  nextMembers: AdminMember[];
+  nextAssignments: Assignment[];
+  completedKeys: string[];
+  failed: BulkJobFailure[];
+  succeeded: number;
+  skipped: number;
+  movedRaports: number;
+}> {
+  const {
+    periodId,
+    rows,
+    existingMembers,
+    existingAssignments,
+    existingResponses,
+    replaceExisting,
+    skipKeys,
+    onProgress,
+    onChunkDone,
+  } = params;
   const validRows = rows.filter((r) => r.errors.length === 0);
   const existingById = new Map<string, AdminMember>();
   for (const m of existingMembers) {
@@ -776,9 +971,7 @@ export async function importMembersFromPreview(params: {
     const normalizedWa = normalizeWhatsapp(row.whatsapp);
     const nextKategori: MemberCategory = row.kategori || existing?.kategori || 'staf';
     const nextEventIds =
-      nextKategori === 'staf'
-        ? Array.from(new Set(row.eventIds ?? []))
-        : [];
+      nextKategori === 'staf' ? Array.from(new Set(row.eventIds ?? [])) : [];
     incomingById.set(id, {
       id,
       code: row.kode,
@@ -791,24 +984,26 @@ export async function importMembersFromPreview(params: {
       whatsapp: isValidWhatsapp(normalizedWa) ? normalizedWa : '',
       kategori: nextKategori,
       eventIds: nextEventIds,
+      joinDate: row.joinDate !== undefined ? row.joinDate : existing?.joinDate ?? '',
       active: true,
       createdAt: existing?.createdAt,
     });
   }
 
-  const ops: Array<(batch: WriteBatch) => void> = [];
   const staleHashes: string[] = [];
   const portalIds = new Set<string>();
   const progressIds = new Set<string>();
   const raterListIds = new Set<string>();
   const changedProfileIds = new Set<string>();
   const changedRaterInfoIds = new Set<string>();
+  const raportMovePairs: Array<{ oldHash: string; newHash: string }> = [];
+  const deleteOps: Array<(batch: WriteBatch) => void> = [];
 
   if (replaceExisting) {
     for (const old of existingMembers) {
-      staleHashes.push(old.codeHash);
       if (!incomingById.has(old.id)) {
-        ops.push((batch) => {
+        staleHashes.push(old.codeHash);
+        deleteOps.push((batch) => {
           batch.delete(doc(db, 'periods', periodId, 'admin_members', old.id));
         });
       }
@@ -821,6 +1016,13 @@ export async function importMembersFromPreview(params: {
       nextMap.set(old.id, old);
     }
   }
+
+  const pendingMemberWrites: Array<{
+    memberObj: AdminMember;
+    old?: AdminMember;
+    newCat: MemberCategory;
+    hashChanged: boolean;
+  }> = [];
 
   for (const memberObj of incomingById.values()) {
     nextMap.set(memberObj.id, memberObj);
@@ -842,18 +1044,76 @@ export async function importMembersFromPreview(params: {
       (old.whatsapp ?? '') === (memberObj.whatsapp ?? '') &&
       oldCat === newCat &&
       oldEvs === newEvs &&
+      (old.joinDate ?? '') === (memberObj.joinDate ?? '') &&
       old.active === memberObj.active;
 
     if (unchanged) continue;
 
-    if (!old || old.codeHash !== memberObj.codeHash || replaceExisting) {
+    const hashChanged = Boolean(old && old.codeHash !== memberObj.codeHash);
+    if (hashChanged && old) {
+      staleHashes.push(old.codeHash);
+      raportMovePairs.push({ oldHash: old.codeHash, newHash: memberObj.codeHash });
+    }
+    pendingMemberWrites.push({ memberObj, old, newCat, hashChanged });
+  }
+
+  // B1: Look up any published raports whose owner's codeHash changed in this import.
+  const { opsByOldHash, movedCount: movedRaports } =
+    raportMovePairs.length > 0
+      ? await buildMovePublishedRaportOps(periodId, raportMovePairs)
+      : { opsByOldHash: new Map<string, (batch: WriteBatch) => void>(), movedCount: 0 };
+
+  const writeItems: ResumableItem[] = pendingMemberWrites.map(({ memberObj, old, newCat }) => ({
+    key: memberObj.id,
+    label: `${memberObj.name} (${memberObj.code})`,
+    apply: (batch) => {
+      batch.set(doc(db, 'periods', periodId, 'admin_members', memberObj.id), {
+        id: memberObj.id,
+        code: memberObj.code,
+        codeHash: memberObj.codeHash,
+        name: memberObj.name,
+        role: memberObj.role,
+        department: memberObj.department,
+        division: memberObj.division,
+        email: memberObj.email,
+        whatsapp: memberObj.whatsapp ?? '',
+        kategori: newCat,
+        eventIds: newCat === 'staf' ? getMemberEventIds(memberObj) : [],
+        joinDate: memberObj.joinDate ?? '',
+        active: true,
+        createdAt: old?.createdAt ?? serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
       if (old && old.codeHash !== memberObj.codeHash) {
-        staleHashes.push(old.codeHash);
+        const moveOp = opsByOldHash.get(old.codeHash);
+        if (moveOp) moveOp(batch);
       }
+    },
+  }));
+
+  const runResult = await runChunkedResumable({
+    items: writeItems,
+    skipKeys,
+    phase: 'Menyimpan data anggota',
+    onProgress,
+    onChunkDone,
+  });
+
+  const failedIdSet = new Set(runResult.failed.map((f) => f.id));
+  const succeededIds = new Set(runResult.completedKeys);
+
+  for (const { memberObj, old, hashChanged } of pendingMemberWrites) {
+    if (failedIdSet.has(memberObj.id)) {
+      // Preserve old record in local state if write failed.
+      if (old) nextMap.set(memberObj.id, old);
+      else nextMap.delete(memberObj.id);
+      continue;
+    }
+    if (!old || hashChanged || replaceExisting) {
       portalIds.add(memberObj.id);
       progressIds.add(memberObj.id);
       raterListIds.add(memberObj.id);
-    } else {
+    } else if (succeededIds.has(memberObj.id)) {
       portalIds.add(memberObj.id);
     }
 
@@ -869,54 +1129,34 @@ export async function importMembersFromPreview(params: {
     if (!old || old.name !== memberObj.name || (old.whatsapp ?? '') !== (memberObj.whatsapp ?? '')) {
       changedRaterInfoIds.add(memberObj.id);
     }
+  }
 
-    ops.push((batch) => {
-      batch.set(doc(db, 'periods', periodId, 'admin_members', memberObj.id), {
-        id: memberObj.id,
-        code: memberObj.code,
-        codeHash: memberObj.codeHash,
-        name: memberObj.name,
-        role: memberObj.role,
-        department: memberObj.department,
-        division: memberObj.division,
-        email: memberObj.email,
-        whatsapp: memberObj.whatsapp ?? '',
-        kategori: newCat,
-        eventIds: newCat === 'staf' ? getMemberEventIds(memberObj) : [],
-        active: true,
-        createdAt: old?.createdAt ?? serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
+  // Only delete removed members / old assignments when ALL member writes succeeded (safe resume).
+  if (replaceExisting && runResult.failed.length === 0) {
+    try {
+      if (deleteOps.length > 0) {
+        await commitBatched(deleteOps);
+      }
+      if (existingAssignments.length > 0) {
+        await commitBatched(
+          existingAssignments.map((a) => (batch) => {
+            batch.delete(doc(db, 'periods', periodId, 'assignments', a.id));
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `periods/${periodId}/assignments`);
+    }
   }
 
   const nextMembers = Array.from(nextMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'id'));
-  const nextAssignments = replaceExisting ? [] : existingAssignments;
+  const nextAssignments =
+    replaceExisting && runResult.failed.length === 0 ? [] : existingAssignments;
 
-  if (!replaceExisting) {
+  if (!replaceExisting || runResult.failed.length > 0) {
     for (const asg of nextAssignments) {
       if (changedProfileIds.has(asg.evaluateeId)) portalIds.add(asg.evaluatorId);
       if (changedRaterInfoIds.has(asg.evaluatorId)) raterListIds.add(asg.evaluateeId);
-    }
-  }
-
-  try {
-    if (ops.length > 0) {
-      await commitBatched(ops);
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/admin_members`);
-  }
-
-  if (replaceExisting && existingAssignments.length > 0) {
-    try {
-      await commitBatched(
-        existingAssignments.map((a) => (batch) => {
-          batch.delete(doc(db, 'periods', periodId, 'assignments', a.id));
-        })
-      );
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `periods/${periodId}/assignments`);
     }
   }
 
@@ -929,7 +1169,7 @@ export async function importMembersFromPreview(params: {
       portalMemberIds: portalIds,
       progressMemberIds: progressIds,
       raterListMemberIds: raterListIds,
-      staleCodeHashesToDelete: staleHashes,
+      staleCodeHashesToDelete: runResult.failed.length === 0 ? staleHashes : [],
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/member_portals`);
@@ -943,7 +1183,15 @@ export async function importMembersFromPreview(params: {
     }
   }
 
-  return { nextMembers, nextAssignments };
+  return {
+    nextMembers,
+    nextAssignments,
+    completedKeys: runResult.completedKeys,
+    failed: runResult.failed,
+    succeeded: runResult.succeeded,
+    skipped: runResult.skipped,
+    movedRaports,
+  };
 }
 
 export async function importAssignmentsFromPreview(params: {
@@ -953,8 +1201,27 @@ export async function importAssignmentsFromPreview(params: {
   existingAssignments: Assignment[];
   existingResponses: AssessmentResponse[];
   replaceExisting: boolean;
-}): Promise<Assignment[]> {
-  const { periodId, rows, members, existingAssignments, existingResponses, replaceExisting } = params;
+  skipKeys?: Set<string>;
+  onProgress?: (p: BulkJobProgress) => void;
+  onChunkDone?: (completedKeys: string[], failed: BulkJobFailure[]) => void;
+}): Promise<{
+  nextAssignments: Assignment[];
+  completedKeys: string[];
+  failed: BulkJobFailure[];
+  succeeded: number;
+  skipped: number;
+}> {
+  const {
+    periodId,
+    rows,
+    members,
+    existingAssignments,
+    existingResponses,
+    replaceExisting,
+    skipKeys,
+    onProgress,
+    onChunkDone,
+  } = params;
   const validRows = rows.filter((r) => r.errors.length === 0 && r.evaluatorId && r.evaluateeId && r.normalizedRole);
 
   const memberById = new Map<string, AdminMember>();
@@ -965,30 +1232,25 @@ export async function importAssignmentsFromPreview(params: {
     existingById.set(old.id, old);
   }
 
-  const ops: Array<(batch: WriteBatch) => void> = [];
   const nextMap = new Map<string, Assignment>();
   const affectedPortalIds = new Set<string>();
   const affectedRaterListIds = new Set<string>();
+  const incomingIds = new Set<string>();
 
-  if (replaceExisting) {
-    for (const old of existingAssignments) {
-      affectedPortalIds.add(old.evaluatorId);
-      affectedRaterListIds.add(old.evaluateeId);
-      ops.push((batch) => {
-        batch.delete(doc(db, 'periods', periodId, 'assignments', old.id));
-      });
-    }
-  } else {
+  if (!replaceExisting) {
     for (const old of existingAssignments) {
       nextMap.set(old.id, old);
     }
   }
+
+  const pendingWrites: Array<{ asg: Assignment; old?: Assignment }> = [];
 
   for (const row of validRows) {
     const evaluator = memberById.get(row.evaluatorId!);
     const evaluatee = memberById.get(row.evaluateeId!);
     if (!evaluator || !evaluatee) continue;
     const id = await makeAssignmentId(evaluator.id, evaluatee.id);
+    incomingIds.add(id);
     const old = existingById.get(id);
     const asg: Assignment = {
       id,
@@ -1009,11 +1271,15 @@ export async function importAssignmentsFromPreview(params: {
       old.evaluateeName === asg.evaluateeName;
     if (unchanged) continue;
 
-    affectedPortalIds.add(evaluator.id);
-    affectedRaterListIds.add(evaluatee.id);
-    ops.push((batch) => {
-      batch.set(doc(db, 'periods', periodId, 'assignments', id), {
-        id,
+    pendingWrites.push({ asg, old });
+  }
+
+  const writeItems: ResumableItem[] = pendingWrites.map(({ asg, old }) => ({
+    key: asg.id,
+    label: `${asg.evaluatorName} → ${asg.evaluateeName} (${asg.relationship})`,
+    apply: (batch) => {
+      batch.set(doc(db, 'periods', periodId, 'assignments', asg.id), {
+        id: asg.id,
         evaluatorId: asg.evaluatorId,
         evaluatorName: asg.evaluatorName,
         evaluateeId: asg.evaluateeId,
@@ -1021,7 +1287,52 @@ export async function importAssignmentsFromPreview(params: {
         relationship: asg.relationship,
         createdAt: old?.createdAt ?? serverTimestamp(),
       });
-    });
+    },
+  }));
+
+  const runResult = await runChunkedResumable({
+    items: writeItems,
+    skipKeys,
+    phase: 'Menyimpan pembagian penilai',
+    onProgress,
+    onChunkDone,
+  });
+
+  const failedIdSet = new Set(runResult.failed.map((f) => f.id));
+  for (const { asg, old } of pendingWrites) {
+    if (failedIdSet.has(asg.id)) {
+      if (old) nextMap.set(asg.id, old);
+      else nextMap.delete(asg.id);
+      continue;
+    }
+    affectedPortalIds.add(asg.evaluatorId);
+    affectedRaterListIds.add(asg.evaluateeId);
+  }
+
+  // Only delete stale assignments when all writes succeeded (safe resume).
+  if (replaceExisting && runResult.failed.length === 0) {
+    const deleteOps: Array<(batch: WriteBatch) => void> = [];
+    for (const old of existingAssignments) {
+      if (!incomingIds.has(old.id)) {
+        affectedPortalIds.add(old.evaluatorId);
+        affectedRaterListIds.add(old.evaluateeId);
+        deleteOps.push((batch) => {
+          batch.delete(doc(db, 'periods', periodId, 'assignments', old.id));
+        });
+      }
+    }
+    if (deleteOps.length > 0) {
+      try {
+        await commitBatched(deleteOps);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `periods/${periodId}/assignments`);
+      }
+    }
+  } else if (replaceExisting && runResult.failed.length > 0) {
+    // Keep existing assignments that weren't replaced yet so nothing is lost on partial failure.
+    for (const old of existingAssignments) {
+      if (!nextMap.has(old.id)) nextMap.set(old.id, old);
+    }
   }
 
   const nextAssignments = Array.from(nextMap.values()).sort((a, b) =>
@@ -1029,9 +1340,6 @@ export async function importAssignmentsFromPreview(params: {
   );
 
   try {
-    if (ops.length > 0) {
-      await commitBatched(ops);
-    }
     await syncAffectedPortalsForPeriod({
       periodId,
       members,
@@ -1048,7 +1356,13 @@ export async function importAssignmentsFromPreview(params: {
     handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/assignments`);
   }
 
-  return nextAssignments;
+  return {
+    nextAssignments,
+    completedKeys: runResult.completedKeys,
+    failed: runResult.failed,
+    succeeded: runResult.succeeded,
+    skipped: runResult.skipped,
+  };
 }
 
 // ============================================================
@@ -1068,6 +1382,7 @@ export async function saveMember(params: {
     whatsapp?: string;
     kategori?: MemberCategory;
     eventIds?: string[];
+    joinDate?: string;
     active: boolean;
   };
   allMembers: AdminMember[];
@@ -1075,11 +1390,14 @@ export async function saveMember(params: {
   allResponses: AssessmentResponse[];
 }): Promise<AdminMember> {
   const { periodId, member, allMembers, allAssignments, allResponses } = params;
-  const cleanCode = member.code.trim();
-  if (!isValid5DigitCode(cleanCode)) {
-    throw new Error('Kode harus tepat 5 digit angka.');
+  const rawNorm = normalizeCodeString(member.code);
+  if (!isValidLoginOrCsvCode(rawNorm)) {
+    throw new Error('Kode harus berformat XXXX-XXXX-XXXX (12 karakter) atau kode lama 5 digit.');
   }
-  const conflict = allMembers.find((m) => m.code === cleanCode && m.id !== member.id);
+  const cleanCode = formatCodeDisplay(rawNorm);
+  const conflict = allMembers.find(
+    (m) => normalizeCodeString(m.code) === rawNorm && m.id !== member.id
+  );
   if (conflict) {
     throw new Error(`Kode ${cleanCode} sudah dipakai oleh ${conflict.name}.`);
   }
@@ -1112,6 +1430,11 @@ export async function saveMember(params: {
         ).slice(0, 50)
       : [];
 
+  const cleanJoinDate = (member.joinDate !== undefined ? member.joinDate : existing?.joinDate ?? '').trim();
+  if (cleanJoinDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanJoinDate)) {
+    throw new Error('Format tanggal bergabung harus YYYY-MM-DD (mis. 2026-08-15).');
+  }
+
   const updatedMember: AdminMember = {
     id,
     code: cleanCode,
@@ -1124,6 +1447,7 @@ export async function saveMember(params: {
     whatsapp: cleanWa,
     kategori: cleanKategori,
     eventIds: cleanEventIds,
+    joinDate: cleanJoinDate,
     active: member.active,
     createdAt: existing?.createdAt,
   };
@@ -1144,6 +1468,7 @@ export async function saveMember(params: {
     (existing.whatsapp ?? '') === (updatedMember.whatsapp ?? '') &&
     existingCat === cleanKategori &&
     existingEvsKey === nextEvsKey &&
+    (existing.joinDate ?? '') === cleanJoinDate &&
     existing.active === updatedMember.active
   ) {
     return existing;
@@ -1161,7 +1486,14 @@ export async function saveMember(params: {
     !existing || existing.name !== cleanName || (existing.whatsapp ?? '') !== cleanWa;
 
   try {
-    await setDoc(doc(db, 'periods', periodId, 'admin_members', id), {
+    // B1: Atomically update admin_members AND move any published_raports snapshot to the new codeHash.
+    const { opsByOldHash } =
+      existing && existing.codeHash !== codeHash
+        ? await buildMovePublishedRaportOps(periodId, [{ oldHash: existing.codeHash, newHash: codeHash }])
+        : { opsByOldHash: new Map<string, (batch: WriteBatch) => void>() };
+
+    const memberBatch = writeBatch(db);
+    memberBatch.set(doc(db, 'periods', periodId, 'admin_members', id), {
       id,
       code: cleanCode,
       codeHash,
@@ -1173,10 +1505,16 @@ export async function saveMember(params: {
       whatsapp: cleanWa,
       kategori: cleanKategori,
       eventIds: cleanEventIds,
+      joinDate: cleanJoinDate,
       active: member.active,
       createdAt: existing?.createdAt ?? serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    if (existing && existing.codeHash !== codeHash) {
+      const moveOp = opsByOldHash.get(existing.codeHash);
+      if (moveOp) moveOp(memberBatch);
+    }
+    await memberBatch.commit();
 
     const nextMembers = existing
       ? allMembers.map((m) => (m.id === id ? updatedMember : m))
@@ -1221,7 +1559,7 @@ export async function regenerateSingleMemberCode(params: {
 }): Promise<AdminMember> {
   const { periodId, targetMember, allMembers, allAssignments, allResponses } = params;
   const used = new Set(allMembers.map((m) => m.code));
-  const newCode = generateRandom5DigitCode(used);
+  const newCode = generateRandomAccessCode(used);
   const updated = await saveMember({
     periodId,
     member: {
@@ -1235,6 +1573,7 @@ export async function regenerateSingleMemberCode(params: {
       whatsapp: targetMember.whatsapp ?? '',
       kategori: getMemberCategory(targetMember),
       eventIds: getMemberEventIds(targetMember),
+      joinDate: targetMember.joinDate ?? '',
       active: targetMember.active,
     },
     allMembers,
@@ -1249,38 +1588,264 @@ export async function regenerateSingleMemberCode(params: {
   return updated;
 }
 
+export async function createRegenAllPlan(
+  periodId: string,
+  allMembers: AdminMember[]
+): Promise<RegenAllPlanItem[]> {
+  const usedCodes = new Set<string>();
+  const plan: RegenAllPlanItem[] = [];
+  for (const m of allMembers) {
+    const newCode = generateRandomAccessCode(usedCodes);
+    usedCodes.add(newCode);
+    const newHash = await hashMemberCode(periodId, newCode);
+    plan.push({
+      memberId: m.id,
+      name: m.name,
+      oldHash: m.codeHash,
+      newCode,
+      newHash,
+    });
+  }
+  return plan;
+}
+
 export async function regenerateAllMemberCodes(params: {
   periodId: string;
   allMembers: AdminMember[];
   allAssignments: Assignment[];
   allResponses: AssessmentResponse[];
-}): Promise<AdminMember[]> {
-  const { periodId, allMembers, allAssignments, allResponses } = params;
-  const usedCodes = new Set<string>();
-  const staleHashes = allMembers.map((m) => m.codeHash);
-  const ops: Array<(batch: WriteBatch) => void> = [];
+  plan?: RegenAllPlanItem[];
+  skipKeys?: Set<string>;
+  onProgress?: (p: BulkJobProgress) => void;
+  onChunkDone?: (completedKeys: string[], failed: BulkJobFailure[]) => void;
+}): Promise<{
+  nextMembers: AdminMember[];
+  plan: RegenAllPlanItem[];
+  completedKeys: string[];
+  failed: BulkJobFailure[];
+  succeeded: number;
+  skipped: number;
+  movedRaports: number;
+}> {
+  const {
+    periodId,
+    allMembers,
+    allAssignments,
+    allResponses,
+    skipKeys,
+    onProgress,
+    onChunkDone,
+  } = params;
+  const plan = params.plan && params.plan.length > 0 ? params.plan : await createRegenAllPlan(periodId, allMembers);
+  const planById = new Map(plan.map((item) => [item.memberId, item]));
+  const memberById = new Map(allMembers.map((m) => [m.id, m]));
+
+  // B1: Look up published raports only for members not yet skipped.
+  const movePairs = plan
+    .filter((p) => !skipKeys?.has(p.memberId) && p.oldHash !== p.newHash)
+    .map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }));
+  const { opsByOldHash, movedCount: movedRaports } =
+    movePairs.length > 0
+      ? await buildMovePublishedRaportOps(periodId, movePairs)
+      : { opsByOldHash: new Map<string, (batch: WriteBatch) => void>(), movedCount: 0 };
+
+  const writeItems: ResumableItem[] = [];
+  for (const p of plan) {
+    const m = memberById.get(p.memberId);
+    if (!m) continue;
+    const mCat = getMemberCategory(m);
+    const mEventIds = mCat === 'staf' ? getMemberEventIds(m) : [];
+    writeItems.push({
+      key: m.id,
+      label: m.name,
+      apply: (batch) => {
+        batch.set(doc(db, 'periods', periodId, 'admin_members', m.id), {
+          id: m.id,
+          code: p.newCode,
+          codeHash: p.newHash,
+          name: m.name,
+          role: m.role,
+          department: m.department,
+          division: m.division,
+          email: m.email,
+          whatsapp: m.whatsapp ?? '',
+          kategori: mCat,
+          eventIds: mEventIds,
+          joinDate: m.joinDate ?? '',
+          active: m.active,
+          createdAt: m.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.delete(doc(db, 'periods', periodId, 'email_logs', m.id));
+        const moveOp = opsByOldHash.get(p.oldHash);
+        if (moveOp) moveOp(batch);
+      },
+    });
+  }
+
+  const runResult = await runChunkedResumable({
+    items: writeItems,
+    skipKeys,
+    phase: 'Mengganti kode akses & memindahkan raport terbit',
+    onProgress,
+    onChunkDone,
+  });
+
+  const failedIdSet = new Set(runResult.failed.map((f) => f.id));
+  const completedSet = new Set(runResult.completedKeys);
   const nextMembers: AdminMember[] = [];
+  const affectedIds = new Set<string>();
+  const staleHashes: string[] = [];
 
   for (const m of allMembers) {
-    const newCode = generateRandom5DigitCode(usedCodes);
+    const p = planById.get(m.id);
+    if (p && !failedIdSet.has(m.id) && completedSet.has(m.id)) {
+      const mCat = getMemberCategory(m);
+      const mEventIds = mCat === 'staf' ? getMemberEventIds(m) : [];
+      nextMembers.push({
+        ...m,
+        code: p.newCode,
+        codeHash: p.newHash,
+        kategori: mCat,
+        eventIds: mEventIds,
+      });
+      affectedIds.add(m.id);
+      if (p.oldHash !== p.newHash) staleHashes.push(p.oldHash);
+    } else {
+      nextMembers.push(m);
+    }
+  }
+
+  try {
+    await syncAffectedPortalsForPeriod({
+      periodId,
+      members: nextMembers,
+      assignments: allAssignments,
+      responses: allResponses,
+      portalMemberIds: affectedIds,
+      progressMemberIds: affectedIds,
+      raterListMemberIds: affectedIds,
+      staleCodeHashesToDelete: staleHashes,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/member_portals`);
+  }
+
+  return {
+    nextMembers,
+    plan,
+    completedKeys: runResult.completedKeys,
+    failed: runResult.failed,
+    succeeded: runResult.succeeded,
+    skipped: runResult.skipped,
+    movedRaports,
+  };
+}
+
+export interface LegacyCodeMigrationItem {
+  memberId: string;
+  name: string;
+  email: string;
+  oldCode: string;
+  oldHash: string;
+  newCode: string;
+  newHash: string;
+}
+
+export interface LegacyCodeMigrationResult {
+  nextMembers: AdminMember[];
+  migrated: LegacyCodeMigrationItem[];
+  movedRaports: number;
+}
+
+/**
+ * Generates preview pairs for members still using legacy 5-digit codes.
+ * Does NOT write anything to Firestore.
+ */
+export async function previewLegacyCodeMigration(
+  periodId: string,
+  allMembers: AdminMember[]
+): Promise<LegacyCodeMigrationItem[]> {
+  const legacyMembers = allMembers.filter((m) => isValidLegacyCode(m.code));
+  const usedCodes = new Set<string>(allMembers.map((m) => m.code));
+  const items: LegacyCodeMigrationItem[] = [];
+  for (const m of legacyMembers) {
+    const newCode = generateRandomAccessCode(usedCodes);
     usedCodes.add(newCode);
     const newHash = await hashMemberCode(periodId, newCode);
+    items.push({
+      memberId: m.id,
+      name: m.name,
+      email: m.email,
+      oldCode: m.code,
+      oldHash: m.codeHash,
+      newCode,
+      newHash,
+    });
+  }
+  return items;
+}
+
+/**
+ * Executes an approved legacy 5-digit -> XXXX-XXXX-XXXX migration.
+ * Moves published_raports to the new codeHash, deletes stale hash docs & email logs,
+ * and preserves all assessment responses and assignments.
+ */
+export async function executeLegacyCodeMigration(params: {
+  periodId: string;
+  allMembers: AdminMember[];
+  allAssignments: Assignment[];
+  allResponses: AssessmentResponse[];
+  plan: LegacyCodeMigrationItem[];
+}): Promise<LegacyCodeMigrationResult> {
+  const { periodId, allMembers, allAssignments, allResponses, plan } = params;
+  if (plan.length === 0) {
+    return { nextMembers: allMembers, migrated: [], movedRaports: 0 };
+  }
+
+  const planById = new Map(plan.map((item) => [item.memberId, item]));
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  const affectedIds = new Set<string>();
+  const staleHashes: string[] = [];
+  const nextMembers: AdminMember[] = [];
+  let movedRaports = 0;
+
+  // Reuse shared B1 helper to move published_raports snapshots safely.
+  const { opsByOldHash, movedCount } = await buildMovePublishedRaportOps(
+    periodId,
+    plan.map((p) => ({ oldHash: p.oldHash, newHash: p.newHash }))
+  );
+  movedRaports = movedCount;
+
+  for (const m of allMembers) {
+    const p = planById.get(m.id);
+    if (!p) {
+      nextMembers.push(m);
+      continue;
+    }
     const mCat = getMemberCategory(m);
     const mEventIds = mCat === 'staf' ? getMemberEventIds(m) : [];
     const updated: AdminMember = {
       ...m,
-      code: newCode,
-      codeHash: newHash,
+      code: p.newCode,
+      codeHash: p.newHash,
       kategori: mCat,
       eventIds: mEventIds,
     };
     nextMembers.push(updated);
+    affectedIds.add(m.id);
+    staleHashes.push(p.oldHash);
+
+    const moveOp = opsByOldHash.get(p.oldHash);
+    if (moveOp) {
+      ops.push(moveOp);
+    }
 
     ops.push((batch) => {
       batch.set(doc(db, 'periods', periodId, 'admin_members', m.id), {
         id: m.id,
-        code: newCode,
-        codeHash: newHash,
+        code: p.newCode,
+        codeHash: p.newHash,
         name: m.name,
         role: m.role,
         department: m.department,
@@ -1289,6 +1854,7 @@ export async function regenerateAllMemberCodes(params: {
         whatsapp: m.whatsapp ?? '',
         kategori: mCat,
         eventIds: mEventIds,
+        joinDate: m.joinDate ?? '',
         active: m.active,
         createdAt: m.createdAt ?? serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1302,12 +1868,23 @@ export async function regenerateAllMemberCodes(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/admin_members`);
   }
+
   try {
-    await syncPortalsForPeriod(periodId, nextMembers, allAssignments, allResponses, staleHashes);
+    await syncAffectedPortalsForPeriod({
+      periodId,
+      members: nextMembers,
+      assignments: allAssignments,
+      responses: allResponses,
+      portalMemberIds: affectedIds,
+      progressMemberIds: affectedIds,
+      raterListMemberIds: affectedIds,
+      staleCodeHashesToDelete: staleHashes,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `periods/${periodId}/member_portals`);
   }
-  return nextMembers;
+
+  return { nextMembers, migrated: plan, movedRaports };
 }
 
 export async function saveEmailLog(params: {

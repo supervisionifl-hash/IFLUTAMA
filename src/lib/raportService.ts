@@ -24,7 +24,6 @@ import {
 import {
   DEFAULT_BRANDING,
   DEFAULT_RAPORT_CONFIG,
-  hashRaportOtp,
   resolveLogoDisplayConfig,
   truncate2,
 } from './raportUtils';
@@ -225,6 +224,8 @@ export async function getRaportConfig(periodId: string): Promise<RaportConfig> {
     return {
       useEqualWeights: data.useEqualWeights ?? true,
       weights: data.weights ?? { ...DEFAULT_RAPORT_CONFIG.weights },
+      missingComponentMode:
+        data.missingComponentMode === 'divide_3' ? 'divide_3' : 'divide_filled',
       gradeThresholds:
         Array.isArray(data.gradeThresholds) && data.gradeThresholds.length > 0
           ? data.gradeThresholds
@@ -234,7 +235,6 @@ export async function getRaportConfig(periodId: string): Promise<RaportConfig> {
       attendanceDriveUrl: data.attendanceDriveUrl ?? '',
       departmentLinks: data.departmentLinks ?? {},
       generalAttachments: Array.isArray(data.generalAttachments) ? data.generalAttachments : [],
-      requireOtpForEmailMembers: Boolean(data.requireOtpForEmailMembers),
       updatedAt: data.updatedAt,
     };
   } catch (err) {
@@ -247,6 +247,8 @@ export async function saveRaportConfig(periodId: string, config: Omit<RaportConf
     await setDoc(doc(db, 'periods', periodId, 'raport_config', 'main'), {
       useEqualWeights: config.useEqualWeights,
       weights: config.weights,
+      missingComponentMode:
+        config.missingComponentMode === 'divide_3' ? 'divide_3' : 'divide_filled',
       gradeThresholds: config.gradeThresholds,
       belowThresholdLabel: config.belowThresholdLabel.trim() || 'Sangat Kurang',
       kpiDriveUrl: config.kpiDriveUrl.trim(),
@@ -259,7 +261,6 @@ export async function saveRaportConfig(periodId: string, config: Omit<RaportConf
         description: a.description?.trim() ?? '',
         scope: 'general',
       })),
-      requireOtpForEmailMembers: Boolean(config.requireOtpForEmailMembers),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -301,7 +302,6 @@ export async function loadAllRaportInputs(periodId: string): Promise<Record<stri
         individualAttachments: Array.isArray(data.individualAttachments)
           ? data.individualAttachments
           : [],
-        manualUnlocked: Boolean(data.manualUnlocked),
       };
     }
     return map;
@@ -323,10 +323,6 @@ export async function saveSingleRaportInput(
     activenessScore: sanitizeScore(input.activenessScore),
     peerOverrideScore: sanitizeScore(input.peerOverrideScore),
     individualAttachments: sanitizeAttachments(input.individualAttachments, 'individual'),
-    manualUnlocked: Boolean(input.manualUnlocked),
-    otpHash: typeof input.otpHash === 'string' ? input.otpHash : '',
-    otpExpiresAt: typeof input.otpExpiresAt === 'number' && Number.isFinite(input.otpExpiresAt) ? input.otpExpiresAt : 0,
-    otpSentAt: typeof input.otpSentAt === 'number' && Number.isFinite(input.otpSentAt) ? input.otpSentAt : 0,
   };
   try {
     await setDoc(doc(db, 'periods', periodId, 'raport_inputs', input.memberId), {
@@ -360,10 +356,6 @@ export async function batchUpsertKpiInputs(
       activenessScore: sanitizeScore(prev?.activenessScore),
       peerOverrideScore: sanitizeScore(prev?.peerOverrideScore),
       individualAttachments: sanitizeAttachments(prev?.individualAttachments, 'individual'),
-      manualUnlocked: Boolean(prev?.manualUnlocked),
-      otpHash: typeof prev?.otpHash === 'string' ? prev.otpHash : '',
-      otpExpiresAt: typeof prev?.otpExpiresAt === 'number' && Number.isFinite(prev.otpExpiresAt) ? prev.otpExpiresAt : 0,
-      otpSentAt: typeof prev?.otpSentAt === 'number' && Number.isFinite(prev.otpSentAt) ? prev.otpSentAt : 0,
       updatedAt: serverTimestamp(),
     });
   });
@@ -390,10 +382,6 @@ export async function batchUpsertAttendanceInputs(
       activenessScore: sanitizeScore(r.activenessScore),
       peerOverrideScore: sanitizeScore(prev?.peerOverrideScore),
       individualAttachments: sanitizeAttachments(prev?.individualAttachments, 'individual'),
-      manualUnlocked: Boolean(prev?.manualUnlocked),
-      otpHash: typeof prev?.otpHash === 'string' ? prev.otpHash : '',
-      otpExpiresAt: typeof prev?.otpExpiresAt === 'number' && Number.isFinite(prev.otpExpiresAt) ? prev.otpExpiresAt : 0,
-      otpSentAt: typeof prev?.otpSentAt === 'number' && Number.isFinite(prev.otpSentAt) ? prev.otpSentAt : 0,
       updatedAt: serverTimestamp(),
     });
   });
@@ -472,105 +460,6 @@ export async function unpublishRaportSnapshot(
   }
 }
 
-export async function setRaportManualUnlock(params: {
-  periodId: string;
-  memberId: string;
-  codeHash: string;
-  manualUnlocked: boolean;
-  existingInput?: RaportInput;
-  hasPublishedSnapshot: boolean;
-}): Promise<void> {
-  const { periodId, memberId, codeHash, manualUnlocked, existingInput, hasPublishedSnapshot } = params;
-  try {
-    await setDoc(doc(db, 'periods', periodId, 'raport_inputs', memberId), {
-      memberId,
-      kpiScore: existingInput?.kpiScore ?? null,
-      kpiMonthly: sanitizeKpiMonthly(existingInput?.kpiMonthly),
-      kpiNote: existingInput?.kpiNote ?? '',
-      attendanceScore: existingInput?.attendanceScore ?? null,
-      activenessScore: existingInput?.activenessScore ?? null,
-      peerOverrideScore: existingInput?.peerOverrideScore ?? null,
-      individualAttachments: existingInput?.individualAttachments ?? [],
-      manualUnlocked,
-      otpHash: existingInput?.otpHash ?? '',
-      otpExpiresAt: existingInput?.otpExpiresAt ?? 0,
-      otpSentAt: existingInput?.otpSentAt ?? 0,
-      updatedAt: serverTimestamp(),
-    });
-    if (hasPublishedSnapshot) {
-      await updateDoc(doc(db, 'periods', periodId, 'published_raports', codeHash), {
-        manualUnlocked,
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `periods/${periodId}/published_raports/${codeHash}`);
-  }
-}
-
-export async function saveRaportOtpHash(params: {
-  periodId: string;
-  memberId: string;
-  codeHash: string;
-  otp: string;
-  ttlMinutes?: number;
-  existingInput?: RaportInput;
-  hasPublishedSnapshot: boolean;
-}): Promise<number> {
-  const {
-    periodId,
-    memberId,
-    codeHash,
-    otp,
-    ttlMinutes = 60 * 24, // 24 hours so member can open comfortably after email arrives
-    existingInput,
-    hasPublishedSnapshot,
-  } = params;
-  const otpHash = await hashRaportOtp(periodId, codeHash, otp);
-  const expiresAt = Date.now() + ttlMinutes * 60 * 1000;
-  const sentAt = Date.now();
-
-  try {
-    await setDoc(doc(db, 'periods', periodId, 'raport_inputs', memberId), {
-      memberId,
-      kpiScore: existingInput?.kpiScore ?? null,
-      kpiMonthly: sanitizeKpiMonthly(existingInput?.kpiMonthly),
-      kpiNote: existingInput?.kpiNote ?? '',
-      attendanceScore: existingInput?.attendanceScore ?? null,
-      activenessScore: existingInput?.activenessScore ?? null,
-      peerOverrideScore: existingInput?.peerOverrideScore ?? null,
-      individualAttachments: existingInput?.individualAttachments ?? [],
-      manualUnlocked: existingInput?.manualUnlocked ?? false,
-      otpHash,
-      otpExpiresAt: expiresAt,
-      otpSentAt: sentAt,
-      updatedAt: serverTimestamp(),
-    });
-    if (hasPublishedSnapshot) {
-      await updateDoc(doc(db, 'periods', periodId, 'published_raports', codeHash), {
-        otpHash,
-        otpExpiresAt: expiresAt,
-      });
-    }
-    return expiresAt;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `periods/${periodId}/raport_inputs/${memberId}`);
-  }
-}
-
-export async function verifyMemberRaportOtp(
-  periodId: string,
-  codeHash: string,
-  otpInput: string,
-  snapshot: PublishedRaport
-): Promise<boolean> {
-  if (!snapshot.otpHash) return false;
-  if (snapshot.otpExpiresAt > 0 && Date.now() > snapshot.otpExpiresAt) {
-    throw new Error('Kode OTP sudah kedaluwarsa. Minta Manajer Supervision & Recruitment (HRD), Andika Dwi, mengirim ulang kode OTP.');
-  }
-  const candidate = await hashRaportOtp(periodId, codeHash, otpInput);
-  return candidate === snapshot.otpHash;
-}
-
 // ============================================================
 // ATTENDANCE EVENTS & MEETINGS (ADMIN ONLY)
 // ============================================================
@@ -583,13 +472,21 @@ function sanitizeMeetingEntries(
   if (!raw || typeof raw !== 'object') return out;
   for (const [memberId, entry] of Object.entries(raw)) {
     if (!memberId || !entry || typeof entry !== 'object') continue;
-    if (sifat === 'wajib') {
+    if (entry.excluded === true) {
+      out[memberId] = {
+        attendance: null,
+        activeness: null,
+        present: null,
+        excluded: true,
+      };
+    } else if (sifat === 'wajib') {
       const attendance = sanitizeScore(entry.attendance);
       const activeness = sanitizeScore(entry.activeness);
       out[memberId] = {
         attendance,
         activeness,
         present: null,
+        excluded: false,
       };
     } else {
       const present = entry.present === true;
@@ -597,6 +494,7 @@ function sanitizeMeetingEntries(
         attendance: null,
         activeness: null,
         present,
+        excluded: false,
       };
     }
   }

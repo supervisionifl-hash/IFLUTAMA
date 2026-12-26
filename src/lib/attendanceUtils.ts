@@ -154,13 +154,32 @@ export function formatMeetingDateShort(isoDate?: string): string {
   });
 }
 
+export function isMeetingBeforeJoinDate(
+  member: Pick<AdminMember, 'joinDate'>,
+  meeting: Pick<AttendanceMeeting, 'date'>
+): boolean {
+  const join = (member.joinDate ?? '').trim();
+  const mDate = (meeting.date ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(join)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(mDate)) return false;
+  return mDate < join;
+}
+
 export function getMeetingEffectiveLabel(
   item: Pick<
     AttendanceDetailItem,
-    'sifat' | 'present' | 'attendanceValue' | 'activenessValue' | 'attendanceMissingZero' | 'activenessMissingZero' | 'counted'
+    | 'sifat'
+    | 'present'
+    | 'attendanceValue'
+    | 'activenessValue'
+    | 'attendanceMissingZero'
+    | 'activenessMissingZero'
+    | 'counted'
+    | 'excluded'
+    | 'excludedReason'
   >
 ): { attendanceText: string; activenessText: string } {
-  if (!item.counted) {
+  if (!item.counted || item.excluded) {
     return { attendanceText: '-', activenessText: '-' };
   }
   const att =
@@ -198,7 +217,7 @@ export function hasCompletedMeetings(meetings?: AttendanceMeeting[]): boolean {
  * - Component = truncate2((avgAtt + avgAct) / 2), or null if countedCount === 0
  */
 export function computeAttendanceFromMeetings(params: {
-  member: Pick<AdminMember, 'id' | 'kategori' | 'eventIds'>;
+  member: Pick<AdminMember, 'id' | 'kategori' | 'eventIds' | 'joinDate'>;
   events: AttendanceEvent[];
   meetings: AttendanceMeeting[];
 }): AttendanceSummaryDetail {
@@ -251,13 +270,23 @@ export function computeAttendanceFromMeetings(params: {
       .filter((n): n is string => Boolean(n));
 
     let counted = false;
+    let excluded = false;
+    let excludedReason: AttendanceDetailItem['excludedReason'] = null;
     let attendanceValue: number | null = null;
     let activenessValue: number | null = null;
     let attendanceMissingZero = false;
     let activenessMissingZero = false;
     let present: boolean | null = null;
 
-    if (meeting.sifat === 'wajib') {
+    if (isMeetingBeforeJoinDate(member, meeting)) {
+      excluded = true;
+      excludedReason = 'before_join';
+      counted = false;
+    } else if (entry?.excluded === true) {
+      excluded = true;
+      excludedReason = 'excluded';
+      counted = false;
+    } else if (meeting.sifat === 'wajib') {
       counted = true;
       const rawAtt = entry?.attendance;
       const rawAct = entry?.activeness;
@@ -306,6 +335,8 @@ export function computeAttendanceFromMeetings(params: {
       attendanceMissingZero,
       activenessMissingZero,
       counted,
+      excluded,
+      excludedReason,
     };
 
     if (meeting.jenis === 'event') {
@@ -447,7 +478,9 @@ export function computeEventRecaps(params: {
     let count = 0;
     for (const mt of completedEvMeetings) {
       for (const m of participants) {
+        if (isMeetingBeforeJoinDate(m, mt)) continue;
         const entry = mt.entries?.[m.id];
+        if (entry?.excluded === true) continue;
         if (mt.sifat === 'wajib') {
           const att =
             typeof entry?.attendance === 'number' && Number.isFinite(entry.attendance)
@@ -533,4 +566,53 @@ export function computeDirmanRecap(params: {
     avgActiveness,
     avgComponent,
   };
+}
+
+export interface UnfilledMandatoryItem {
+  memberId: string;
+  memberName: string;
+  meetingId: string;
+  meetingName: string;
+  date: string;
+  missingAttendance: boolean;
+  missingActiveness: boolean;
+}
+
+/**
+ * C3: List every completed mandatory meeting cell that has not been filled
+ * for an active participant (excluding C1 before-join-date and C2 excluded entries).
+ */
+export function getUnfilledMandatoryMeetings(params: {
+  members: AdminMember[];
+  meetings: AttendanceMeeting[];
+}): UnfilledMandatoryItem[] {
+  const { members, meetings } = params;
+  const completedMandatory = sortMeetings(
+    meetings.filter((m) => m.status === 'selesai' && m.sifat === 'wajib')
+  );
+  const result: UnfilledMandatoryItem[] = [];
+  for (const mt of completedMandatory) {
+    for (const m of members) {
+      if (!isMemberParticipantInMeeting(m, mt)) continue;
+      if (isMeetingBeforeJoinDate(m, mt)) continue;
+      const entry = mt.entries?.[m.id];
+      if (entry?.excluded === true) continue;
+      const missingAttendance =
+        typeof entry?.attendance !== 'number' || !Number.isFinite(entry.attendance);
+      const missingActiveness =
+        typeof entry?.activeness !== 'number' || !Number.isFinite(entry.activeness);
+      if (missingAttendance || missingActiveness) {
+        result.push({
+          memberId: m.id,
+          memberName: m.name,
+          meetingId: mt.id,
+          meetingName: mt.name,
+          date: mt.date || '',
+          missingAttendance,
+          missingActiveness,
+        });
+      }
+    }
+  }
+  return result;
 }

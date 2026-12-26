@@ -1,9 +1,12 @@
 import {
-  CODE_REGEX,
+  CODE_ALPHABET,
+  CODE_LENGTH,
+  CODE_NORMALIZED_REGEX,
   DEFAULT_OPEN_QUESTION,
   DEFAULT_QUESTION_ITEMS,
   DEFAULT_QUESTIONS,
   DRAFT_STORAGE_PREFIX,
+  LEGACY_CODE_REGEX,
   LOCKOUT_DURATION_MS,
   LOGIN_ATTEMPT_KEY,
   MAX_LOGIN_ATTEMPTS,
@@ -36,8 +39,21 @@ export function getPeriodQuestionItems(period: Pick<Period, 'questionItems' | 'q
 
 export function getResponseAnswer(
   resp: AssessmentResponse,
-  item: QuestionItem
+  item: QuestionItem,
+  scaleIndex?: number
 ): number | string | undefined {
+  if (item.type === 'scale') {
+    if (resp.scores && item.id in resp.scores) {
+      const val = resp.scores[item.id];
+      if (typeof val === 'number') return val;
+    }
+    if (resp.scores && typeof scaleIndex === 'number') {
+      const posKey = `q${scaleIndex + 1}`;
+      if (posKey in resp.scores && typeof resp.scores[posKey] === 'number') {
+        return resp.scores[posKey];
+      }
+    }
+  }
   if (resp.answers && item.id in resp.answers) {
     return resp.answers[item.id];
   }
@@ -56,25 +72,29 @@ export function getResponseScaleMean(resp: AssessmentResponse, items: QuestionIt
   if (scaleItems.length === 0) return null;
   let sum = 0;
   let count = 0;
-  for (const item of scaleItems) {
-    const val = getResponseAnswer(resp, item);
+  scaleItems.forEach((item, idx) => {
+    const val = getResponseAnswer(resp, item, idx);
     if (typeof val === 'number' && !Number.isNaN(val)) {
       sum += val;
       count++;
     }
-  }
+  });
   if (count === 0) return null;
   return sum / count;
 }
 
 export function syncLegacyPeriodFields(items: QuestionItem[]): {
   questions: string[];
+  scaleQuestionIds: string[];
   openQuestion: string;
 } {
-  const scaleTexts = items.filter((i) => i.type === 'scale').map((i) => i.text.trim());
+  const scaleItems = items.filter((i) => i.type === 'scale');
+  const scaleTexts = scaleItems.map((i) => i.text.trim());
+  const scaleQuestionIds = scaleItems.map((i) => i.id);
   const firstText = items.find((i) => i.type === 'text')?.text.trim() || DEFAULT_OPEN_QUESTION;
   return {
     questions: scaleTexts.length > 0 ? scaleTexts : DEFAULT_QUESTIONS.slice(0, 0),
+    scaleQuestionIds,
     openQuestion: firstText,
   };
 }
@@ -87,27 +107,74 @@ export async function sha256Hex(input: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * Normalizes an access code for comparison and hashing:
+ * strips surrounding quotes, whitespace, and hyphens, then uppercases.
+ * Legacy 5-digit codes (e.g. "00101") remain unchanged so unmigrated members can still log in.
+ */
+export function normalizeCodeString(raw: string): string {
+  const stripped = String(raw ?? '')
+    .trim()
+    .replace(/^['"`]+/, '')
+    .replace(/['"`]+$/, '')
+    .replace(/[\s-]+/g, '')
+    .toUpperCase();
+  return stripped;
+}
+
+/** Formats a valid 12-char code as XXXX-XXXX-XXXX; preserves legacy 5-digit codes as-is. */
+export function formatCodeDisplay(raw: string): string {
+  const norm = normalizeCodeString(raw);
+  if (CODE_NORMALIZED_REGEX.test(norm)) {
+    return `${norm.slice(0, 4)}-${norm.slice(4, 8)}-${norm.slice(8, 12)}`;
+  }
+  return norm;
+}
+
+export function isValidMemberCode(raw: string): boolean {
+  return CODE_NORMALIZED_REGEX.test(normalizeCodeString(raw));
+}
+
+export function isValidLegacyCode(raw: string): boolean {
+  return LEGACY_CODE_REGEX.test(normalizeCodeString(raw));
+}
+
+export function isValidLoginOrCsvCode(raw: string): boolean {
+  const norm = normalizeCodeString(raw);
+  return CODE_NORMALIZED_REGEX.test(norm) || LEGACY_CODE_REGEX.test(norm);
+}
+
 export async function hashMemberCode(periodId: string, rawCode: string): Promise<string> {
-  const cleanCode = rawCode.trim();
+  const cleanCode = normalizeCodeString(rawCode);
   return sha256Hex(`IFL_PA_V1:${periodId}:${cleanCode}`);
 }
 
-export function normalizeCodeString(raw: string): string {
-  const trimmed = raw.trim().replace(/^['"`]/, '').replace(/['"`]$/, '');
-  return trimmed;
-}
+/** Generates an unbiased random 12-character code formatted XXXX-XXXX-XXXX using Web Crypto API. */
+export function generateRandomAccessCode(existingCodes: Set<string>): string {
+  const existingNorm = new Set<string>();
+  for (const c of existingCodes) {
+    existingNorm.add(normalizeCodeString(c));
+  }
+  const alphaLen = CODE_ALPHABET.length; // 31
+  const maxValidByte = Math.floor(256 / alphaLen) * alphaLen; // 248 (no modulo bias)
+  const buf = new Uint8Array(CODE_LENGTH * 2);
 
-export function generateRandom5DigitCode(existingCodes: Set<string>): string {
-  const array = new Uint32Array(1);
   for (let attempt = 0; attempt < 10000; attempt++) {
-    crypto.getRandomValues(array);
-    const num = array[0] % 100000;
-    const candidate = String(num).padStart(5, '0');
-    if (!existingCodes.has(candidate)) {
-      return candidate;
+    let chars = '';
+    while (chars.length < CODE_LENGTH) {
+      crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && chars.length < CODE_LENGTH; i++) {
+        const b = buf[i];
+        if (b < maxValidByte) {
+          chars += CODE_ALPHABET[b % alphaLen];
+        }
+      }
+    }
+    if (!existingNorm.has(chars)) {
+      return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}`;
     }
   }
-  throw new Error('Tidak dapat membuat kode unik 5 digit baru.');
+  throw new Error('Tidak dapat membuat kode akses baru.');
 }
 
 export function makeSafeId(prefix: string, seed: string): string {
@@ -164,7 +231,8 @@ export function validateComment(raw: string): string | null {
     return 'Komentar maksimal 3000 karakter.';
   }
   const normalized = trimmed.toLowerCase().replace(/\s+/g, ' ');
-  if (/^[-–—.,!?;: ]*$/.test(normalized) || DISALLOWED_COMMENTS.has(normalized)) {
+  const stripped = normalized.replace(/[-–—.,!?;:\s]+$/g, '').trim();
+  if (/^[-–—.,!?;: ]*$/.test(normalized) || DISALLOWED_COMMENTS.has(normalized) || DISALLOWED_COMMENTS.has(stripped)) {
     return 'Mohon tuliskan feedback yang bermakna (bukan "-", "tidak ada", atau kosong).';
   }
   return null;
@@ -214,7 +282,7 @@ export function buildReminderMessage(
   periodName: string
 ): string {
   const deadlineText = deadline ? ` sebelum ${formatDeadlineId(deadline)}` : '';
-  return `Halo, Leaders ${evaluatorName}! Pengingat ramah untuk mengisi Peer Assessment IFL (${periodName}). Saat ini masih tersisa ${remainingCount} dari ${totalCount} rekan yang perlu dinilai${deadlineText}. Mohon isi dengan jujur, objektif, dan membangun menggunakan kode unik 5 digit kamu. Terima kasih! Salam, Supervision & Recruitment (HRD).`;
+  return `Halo, Leaders ${evaluatorName}! Pengingat ramah untuk mengisi Peer Assessment IFL (${periodName}). Saat ini masih tersisa ${remainingCount} dari ${totalCount} rekan yang perlu dinilai${deadlineText}. Mohon isi dengan jujur, objektif, dan membangun menggunakan kode akses kamu. Terima kasih! Salam, Supervision & Recruitment (HRD).`;
 }
 
 // --- Local rate limit tracking (UX guard paired with Firestore rules) ---
@@ -357,7 +425,7 @@ export function parseCsvMatrix(rawText: string): { headers: string[]; rows: stri
 }
 
 export function isValid5DigitCode(code: string): boolean {
-  return CODE_REGEX.test(code.trim());
+  return LEGACY_CODE_REGEX.test(normalizeCodeString(code));
 }
 
 export function escapeCsvCell(value: string | number | boolean): string {

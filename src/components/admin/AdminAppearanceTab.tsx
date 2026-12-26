@@ -36,7 +36,6 @@ import {
 } from '../../lib/appearanceTypes';
 import { useBranding } from '../../lib/BrandingContext';
 import { formatReadableError } from '../../lib/firebase';
-import { generateRaportPdfBlob } from '../../lib/raportPdf';
 import { resolveLogoDisplayConfig } from '../../lib/raportUtils';
 import type { PublishedRaport } from '../../lib/types';
 import { BrandLogo } from '../BrandLogo';
@@ -330,10 +329,6 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
         hasEmail: true,
         status: 'published',
         version: 1,
-        otpRequired: false,
-        manualUnlocked: true,
-        otpHash: '',
-        otpExpiresAt: 0,
         kpiScore: 91.5,
         attendanceRaw: 94.0,
         activenessRaw: 89.0,
@@ -383,6 +378,7 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
         publishedBy: 'Admin',
       };
 
+      const { generateRaportPdfBlob } = await import('../../lib/raportPdf');
       const blob = await generateRaportPdfBlob(sampleSnapshot, appearancePdf);
       if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
       setPdfPreviewUrl(URL.createObjectURL(blob));

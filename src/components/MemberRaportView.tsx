@@ -5,20 +5,18 @@ import {
   Download,
   Eye,
   FileBarChart2,
-  KeyRound,
   Lock,
   Phone,
   SlidersHorizontal,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useAppearance } from '../lib/AppearanceContext';
 import { buildAppearancePdfOptions } from '../lib/appearanceService';
 import { useBranding } from '../lib/BrandingContext';
 import { useCopy } from '../lib/CopyContext';
 import { getPdfCopySubset } from '../lib/copyDefaults';
 import { formatReadableError } from '../lib/firebase';
-import { downloadSingleRaportPdf, generateRaportPdfBlob } from '../lib/raportPdf';
-import { fetchMemberPublishedRaport, verifyMemberRaportOtp } from '../lib/raportService';
+import { fetchMemberPublishedRaport } from '../lib/raportService';
 import {
   formatMeetingDateShort,
   formatNumId,
@@ -51,8 +49,6 @@ interface MemberRaportViewProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-const OTP_UNLOCK_SESSION_PREFIX = 'ifl_raport_otp_ok_';
-
 function formatWaDisplay(raw?: string): string {
   const digits = String(raw ?? '').trim();
   if (!digits) return 'Belum diisi Supervision & Recruitment (HRD)';
@@ -77,10 +73,6 @@ export function MemberRaportView({
 
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<PublishedRaport | null>(null);
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpInput, setOtpInput] = useState('');
-  const [otpError, setOtpError] = useState<string | null>(null);
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [previewingPdf, setPreviewingPdf] = useState(false);
@@ -93,11 +85,6 @@ export function MemberRaportView({
       const doc = await fetchMemberPublishedRaport(period.id, codeHash);
       if (!active) return;
       setSnapshot(doc);
-      if (doc) {
-        const key = `${OTP_UNLOCK_SESSION_PREFIX}${period.id}_${codeHash.slice(0, 16)}_v${doc.version}`;
-        const alreadyOk = sessionStorage.getItem(key) === '1';
-        setOtpVerified(!doc.otpRequired || doc.manualUnlocked || alreadyOk);
-      }
       setLoading(false);
     }
     load();
@@ -112,32 +99,6 @@ export function MemberRaportView({
     };
   }, [pdfPreviewUrl]);
 
-  const handleVerifyOtp = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!snapshot || verifyingOtp) return;
-    if (otpInput.trim().length !== 6) {
-      setOtpError('Masukkan tepat 6 digit kode OTP dari email kamu.');
-      return;
-    }
-    setVerifyingOtp(true);
-    setOtpError(null);
-    try {
-      const ok = await verifyMemberRaportOtp(period.id, codeHash, otpInput.trim(), snapshot);
-      if (!ok) {
-        setOtpError('Kode OTP belum cocok. Cek lagi email terbaru dari Supervision & Recruitment (HRD) ya.');
-        return;
-      }
-      const key = `${OTP_UNLOCK_SESSION_PREFIX}${period.id}_${codeHash.slice(0, 16)}_v${snapshot.version}`;
-      sessionStorage.setItem(key, '1');
-      setOtpVerified(true);
-      onNotify('success', 'OTP cocok! Ringkasan raport kamu sudah terbuka.');
-    } catch (err) {
-      setOtpError(formatReadableError(err));
-    } finally {
-      setVerifyingOtp(false);
-    }
-  };
-
   const getMergedSnapshot = (snap: PublishedRaport): PublishedRaport => ({
     ...snap,
     logoDataUrl: branding.logoDataUrl || snap.logoDataUrl || '',
@@ -151,7 +112,10 @@ export function MemberRaportView({
     if (!snapshot) return;
     setDownloadingPdf(true);
     try {
-      const appearancePdf = await buildAppearancePdfOptions(appearanceConfig, appearancePhotos);
+      const [appearancePdf, { downloadSingleRaportPdf }] = await Promise.all([
+        buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
+        import('../lib/raportPdf'),
+      ]);
       await downloadSingleRaportPdf(
         getMergedSnapshot(snapshot),
         appearancePdf,
@@ -169,7 +133,10 @@ export function MemberRaportView({
     if (!snapshot) return;
     setPreviewingPdf(true);
     try {
-      const appearancePdf = await buildAppearancePdfOptions(appearanceConfig, appearancePhotos);
+      const [appearancePdf, { generateRaportPdfBlob }] = await Promise.all([
+        buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
+        import('../lib/raportPdf'),
+      ]);
       const blob = await generateRaportPdfBlob(
         getMergedSnapshot(snapshot),
         appearancePdf,
@@ -283,42 +250,6 @@ export function MemberRaportView({
                   Raport periode <strong>{period.name}</strong> masih disiapkan Supervision &amp; Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.
                 </p>
               </div>
-            </div>
-          ) : !otpVerified ? (
-            <div className="rounded-[20px] bg-white/85 border border-[#0F2544]/12 p-6 max-w-md space-y-4">
-              <div className="flex items-center gap-2.5 text-[#0B6B63]">
-                <KeyRound className="w-5 h-5" />
-                <p className="text-[16px] font-bold text-[#0F2544]">Masukkan 6 digit kode OTP</p>
-              </div>
-              <p className="text-[16px] text-[#334E68] leading-relaxed">
-                Raportmu sudah terbit. Tulis kode OTP yang dikirim Supervision &amp; Recruitment (HRD) ke emailmu untuk membuka ringkasan nilai dan mengunduh PDF.
-              </p>
-              <form onSubmit={handleVerifyOtp} className="space-y-3" noValidate>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={otpInput}
-                  onChange={(e) => {
-                    setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                    if (otpError) setOtpError(null);
-                  }}
-                  placeholder="6 digit OTP"
-                  className="ios-input min-h-[54px] text-center font-mono text-[22px] font-bold tracking-[0.35em]"
-                />
-                {otpError && (
-                  <p className="text-[14px] font-semibold text-[#991B1B]" role="alert">
-                    {otpError}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  disabled={verifyingOtp || otpInput.length !== 6}
-                  className="ios-btn ios-btn-primary w-full"
-                >
-                  {verifyingOtp ? 'Memeriksa OTP...' : 'Buka Raport'}
-                </button>
-              </form>
             </div>
           ) : (
             <div className="space-y-5">
@@ -496,7 +427,15 @@ export function MemberRaportView({
                                 const lbl = getMeetingEffectiveLabel(item);
                                 return (
                                   <tr key={item.meetingId} className="border-t border-[#EDF2F7]">
-                                    <td className="py-2 px-3 text-[#0F2544]">{item.meetingName}</td>
+                                    <td className="py-2 px-3 text-[#0F2544]">
+                                      <div>{item.meetingName}</div>
+                                      {item.excludedReason === 'before_join' && (
+                                        <div className="text-[11px] text-[#64748B]">Sebelum bergabung</div>
+                                      )}
+                                      {item.excludedReason === 'excluded' && (
+                                        <div className="text-[11px] text-[#64748B]">Dikecualikan</div>
+                                      )}
+                                    </td>
                                     <td className="py-2 px-3 text-[#4A607A] whitespace-nowrap">
                                       {formatMeetingDateShort(item.date)}
                                     </td>
