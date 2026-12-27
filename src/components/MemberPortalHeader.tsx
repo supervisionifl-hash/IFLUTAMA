@@ -12,8 +12,10 @@ import {
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useCopy } from '../lib/CopyContext';
+import { useLiquidTheme } from '../lib/LiquidThemeContext';
 import { useAutoHideSidebar } from '../lib/useAutoHideSidebar';
 import { BrandLogo } from './BrandLogo';
+import { LiquidSummaryPanel } from './LiquidSummaryPanel';
 import { FloatingBottomTabBar, SegmentedGlassTabs, type SlidingTabItem } from './SlidingTabBar';
 
 export type MemberNavKey = 'home' | 'peer' | 'raters' | 'profile' | 'rankings';
@@ -47,6 +49,7 @@ export function MemberPortalHeader({
   children,
 }: MemberPortalHeaderProps) {
   const { t } = useCopy();
+  const { isLiquid } = useLiquidTheme();
   const sidebar = useAutoHideSidebar('ifl_sidebar_member_mode_v1');
 
   const navItems: Array<SlidingTabItem<MemberNavKey>> = [
@@ -159,7 +162,7 @@ export function MemberPortalHeader({
                 onClick={() => handleDesktopNav(item.key)}
                 className={`w-full min-h-[46px] px-3.5 rounded-full text-[15px] flex items-center gap-3 press-scale transition-all duration-200 cursor-pointer ${
                   isActive
-                    ? 'bg-[#0F2544] text-white font-semibold shadow-sm'
+                    ? `bg-[#0F2544] text-white font-semibold shadow-sm ${isLiquid ? 'lq-nav-active' : ''}`
                     : 'text-[#0F2544] font-medium hover:bg-[#0F2544]/[0.08] hover:translate-x-0.5'
                 }`}
               >
@@ -264,6 +267,24 @@ export function MemberPortalHeader({
 
         {children}
       </div>
+
+      {/* Desktop Right Summary Panel (Liquid Glass only — Klasik stays untouched) */}
+      {isLiquid && (
+        <LiquidSummaryPanel
+          kicker="Portal Anggota"
+          title={memberName}
+          subtitle={activeLabel}
+          stats={[
+            { label: 'Nilai Teman', value: peerBadge || '—' },
+            { label: 'Penilaiku', value: ratersBadge || '—' },
+            {
+              label: 'Raport',
+              value: raportReady ? 'Tersedia' : 'Proses',
+              accent: Boolean(raportReady),
+            },
+          ]}
+        />
+      )}
 
       {/* Mobile Floating Bottom Tab Bar (unchanged) */}
       <FloatingBottomTabBar

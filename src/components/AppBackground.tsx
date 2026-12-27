@@ -1,14 +1,17 @@
 import { useEffect, useRef } from 'react';
 import { useAppearance } from '../lib/AppearanceContext';
 import { MESH_PRESETS } from '../lib/appearanceTypes';
+import { useLiquidTheme } from '../lib/LiquidThemeContext';
 
-/** Fixed full-viewport Liquid Glass backdrop with 6 animated mesh presets, custom photos, auto-contrast scrim, and pointer/touch spotlight */
+/** Fixed full-viewport backdrop: preserves Classic mesh/photo backdrop untouched, or renders CSS-only cinematic Liquid Glass light bands */
 export function AppBackground() {
   const { config, photos, activeSlot, effectiveAnimations, effectiveReduceGlass } = useAppearance();
+  const { isLiquid, prefs } = useLiquidTheme();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // Smooth rAF-throttled spotlight following cursor or touch
+  // Smooth rAF-throttled spotlight following cursor or touch (Classic mode only or non-eco Liquid mode)
   useEffect(() => {
+    if (isLiquid && prefs.ecoMode) return;
     if (!effectiveAnimations || effectiveReduceGlass) return;
     let rafId = 0;
     let nextX = 50;
@@ -33,7 +36,23 @@ export function AppBackground() {
       window.removeEventListener('pointermove', onMove);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [effectiveAnimations, effectiveReduceGlass]);
+  }, [effectiveAnimations, effectiveReduceGlass, isLiquid, prefs.ecoMode]);
+
+  if (isLiquid) {
+    return (
+      <div
+        ref={rootRef}
+        aria-hidden="true"
+        className={`app-bg-layer lq-backdrop ${prefs.ecoMode ? 'lq-backdrop-eco' : ''}`}
+      >
+        <div className="lq-band lq-band-blue" />
+        <div className="lq-band lq-band-cyan" />
+        <div className="lq-band lq-band-purple" />
+        <div className="lq-band lq-band-pink" />
+        <div className="lq-vignette" />
+      </div>
+    );
+  }
 
   const photo = photos[activeSlot];
   const preset = MESH_PRESETS[config.preset] ?? MESH_PRESETS.teal;

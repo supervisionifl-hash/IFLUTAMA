@@ -29,6 +29,7 @@ import {
 } from 'react';
 import { DEFAULT_PERIOD_NAME } from '../../lib/constants';
 import { useCopy } from '../../lib/CopyContext';
+import { useLiquidTheme } from '../../lib/LiquidThemeContext';
 import { auth, signInAdminWithGoogle } from '../../lib/adminAuth';
 import { formatReadableError } from '../../lib/firebase';
 import {
@@ -42,6 +43,7 @@ import {
 import type { AdminDashboardData, Period } from '../../lib/types';
 import { useAutoHideSidebar } from '../../lib/useAutoHideSidebar';
 import { BrandLogo } from '../BrandLogo';
+import { LiquidSummaryPanel } from '../LiquidSummaryPanel';
 import { Modal } from '../Modal';
 import { AppBootSkeleton, ContentCardSkeleton } from '../Skeleton';
 import { FloatingBottomTabBar, type SlidingTabItem } from '../SlidingTabBar';
@@ -114,6 +116,7 @@ const MORE_KEYS: AdminTab[] = ['attendance', 'kpi', 'peer', 'settings'];
 
 export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
   const { t } = useCopy();
+  const { isLiquid } = useLiquidTheme();
   const sidebar = useAutoHideSidebar('ifl_sidebar_admin_mode_v1');
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -487,7 +490,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                 onClick={() => selectTab(item.key)}
                 className={`w-full min-h-[48px] px-3.5 rounded-full text-[15px] flex items-center gap-3 press-scale transition-all duration-200 ${
                   active
-                    ? 'bg-[#0F2544] text-white font-semibold shadow-sm cursor-pointer'
+                    ? `bg-[#0F2544] text-white font-semibold shadow-sm cursor-pointer ${isLiquid ? 'lq-nav-active' : ''}`
                     : disabled
                       ? 'text-[#334E68]/50 cursor-not-allowed'
                       : 'text-[#0F2544] font-medium hover:bg-[#0F2544]/[0.08] hover:translate-x-0.5 cursor-pointer'
@@ -701,7 +704,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                         onClick={() => setMembersSub(s.key)}
                         className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
                           membersSub === s.key
-                            ? 'bg-[#0F2544] text-white shadow-sm'
+                            ? `bg-[#0F2544] text-white shadow-sm ${isLiquid ? 'lq-nav-active' : ''}`
                             : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
                         }`}
                       >
@@ -795,7 +798,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                         onClick={() => setPeerSub(s.key)}
                         className={`min-h-[44px] px-4 rounded-full text-[14px] font-semibold whitespace-nowrap shrink-0 cursor-pointer press-scale transition-colors ${
                           peerSub === s.key
-                            ? 'bg-[#0F2544] text-white shadow-sm'
+                            ? `bg-[#0F2544] text-white shadow-sm ${isLiquid ? 'lq-nav-active' : ''}`
                             : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
                         }`}
                       >
@@ -914,7 +917,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                           settingsSub === s.key
                             ? s.key === 'danger'
                               ? 'bg-[#B91C1C] text-white shadow-sm'
-                              : 'bg-[#0F2544] text-white shadow-sm'
+                              : `bg-[#0F2544] text-white shadow-sm ${isLiquid ? 'lq-nav-active' : ''}`
                             : s.key === 'danger'
                               ? 'bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA] hover:bg-[#FEE2E2]'
                               : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
@@ -978,6 +981,33 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
           ) : null}
         </main>
       </div>
+
+      {/* Desktop Right Summary Panel (Liquid Glass only — Klasik stays untouched) */}
+      {isLiquid && (
+        <LiquidSummaryPanel
+          kicker="Portal HRD"
+          title={dashboardData?.period.name || 'Belum ada periode'}
+          subtitle={activeLabel}
+          stats={[
+            { label: 'Anggota', value: dashboardData ? String(dashboardData.members.length) : '0' },
+            { label: 'Penugasan', value: dashboardData ? String(dashboardData.assignments.length) : '0' },
+            {
+              label: 'Respon Masuk',
+              value: dashboardData ? String(dashboardData.responses.length) : '0',
+              accent: Boolean(dashboardData && dashboardData.responses.length > 0),
+            },
+          ]}
+          actionLabel={periods.length > 0 ? 'Pengaturan Tampilan' : undefined}
+          onAction={
+            periods.length > 0
+              ? () => {
+                  setSettingsSub('appearance');
+                  selectTab('settings');
+                }
+              : undefined
+          }
+        />
+      )}
 
       {/* Mobile Floating Bottom Tab Bar: Beranda, Anggota, Raport, Lainnya */}
       {periods.length > 0 && (

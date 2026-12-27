@@ -39,6 +39,7 @@ import { formatReadableError } from '../../lib/firebase';
 import { resolveLogoDisplayConfig } from '../../lib/raportUtils';
 import type { PublishedRaport } from '../../lib/types';
 import { BrandLogo } from '../BrandLogo';
+import { LiquidStyleSwitcher } from '../LiquidStyleSwitcher';
 import { Modal } from '../Modal';
 
 interface AdminAppearanceTabProps {
@@ -463,6 +464,9 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
           <strong>Simpan</strong> agar berlaku untuk semua anggota.
         </div>
       )}
+
+      {/* Mode Tampilan Antarmuka: Klasik vs Liquid Glass (Baru) */}
+      <LiquidStyleSwitcher />
 
       {/* Main Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">

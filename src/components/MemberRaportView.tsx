@@ -271,7 +271,7 @@ export function MemberRaportView({
                   <p className="text-[14px] font-semibold text-[#5EEAD4]">
                     {snapshot.periodName} · Versi {snapshot.version}
                   </p>
-                  <p className="mt-1 text-[44px] font-bold leading-none tabular-nums">
+                  <p className="mt-1 text-[44px] font-bold leading-none tabular-nums lq-score-lg">
                     {snapshot.finalScore !== null ? (
                       <AnimatedNumber value={snapshot.finalScore} decimals={2} />
                     ) : (
