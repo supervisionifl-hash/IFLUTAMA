@@ -1473,7 +1473,7 @@ function RaportPdfDocument({
             : `Rata-rata dari ${snapshot.peerRaterCount} penilai${
                 snapshot.peerExpectedCount > 0 ? ` (dari ${snapshot.peerExpectedCount} penugasan)` : ''
               }.`
-          : 'Belum ada penilaian sejawat yang masuk pada periode ini.',
+          : txt('pdf_peer_empty_msg'),
       icon: 'users' as const,
     },
   ];
@@ -1785,19 +1785,19 @@ function RaportPdfDocument({
 
           <View style={styles.attMetaRow}>
             <View style={styles.attMetaItem}>
-              <Text style={styles.metaLabel}>Kategori</Text>
+              <Text style={styles.metaLabel}>{txt('pdf_att_label_category')}</Text>
               <Text style={styles.metaValue}>
                 {MEMBER_CATEGORY_LABELS[attDetail.memberCategory]}
               </Text>
             </View>
             <View style={[styles.attMetaItem, { flex: 1 }]}>
-              <Text style={styles.metaLabel}>Event yang Diikuti</Text>
+              <Text style={styles.metaLabel}>{txt('pdf_att_label_events')}</Text>
               <Text style={styles.metaValue}>
                 {attDetail.memberCategory !== 'staf'
                   ? '—'
                   : attDetail.memberEventNames.length > 0
                     ? attDetail.memberEventNames.join(', ')
-                    : 'Tidak mengikuti event'}
+                    : txt('pdf_att_no_events')}
               </Text>
             </View>
           </View>
@@ -1805,18 +1805,18 @@ function RaportPdfDocument({
           {attDetail.groups.length === 0 ? (
             <View style={styles.emptyBlock}>
               <Text style={styles.emptyText}>
-                Tidak ada pertemuan selesai yang diikuti pada periode ini.
+                {txt('pdf_att_empty')}
               </Text>
             </View>
           ) : (
             <View>
               {/* Repeating Table Header across page breaks */}
               <View style={styles.attTableHeader} fixed>
-                <Text style={[styles.attTh, styles.attColMeeting]}>Pertemuan</Text>
-                <Text style={[styles.attTh, styles.attColDate]}>Tanggal</Text>
-                <Text style={[styles.attTh, styles.attColSifat]}>Sifat</Text>
-                <Text style={[styles.attTh, styles.attColNum]}>Kehadiran</Text>
-                <Text style={[styles.attTh, styles.attColNum]}>Keaktifan</Text>
+                <Text style={[styles.attTh, styles.attColMeeting]}>{txt('pdf_att_th_meeting')}</Text>
+                <Text style={[styles.attTh, styles.attColDate]}>{txt('pdf_att_th_date')}</Text>
+                <Text style={[styles.attTh, styles.attColSifat]}>{txt('pdf_att_th_type')}</Text>
+                <Text style={[styles.attTh, styles.attColNum]}>{txt('pdf_att_th_attendance')}</Text>
+                <Text style={[styles.attTh, styles.attColNum]}>{txt('pdf_att_th_activeness')}</Text>
               </View>
 
               {attDetail.groups.map((grp) => (
@@ -1840,7 +1840,7 @@ function RaportPdfDocument({
                           {formatMeetingDateShort(item.date)}
                         </Text>
                         <Text style={[styles.attTd, styles.attColSifat]}>
-                          {item.sifat === 'wajib' ? 'Wajib' : 'Tidak Wajib'}
+                          {item.sifat === 'wajib' ? txt('pdf_att_type_mandatory') : txt('pdf_att_type_optional')}
                         </Text>
                         <Text style={[styles.attTd, styles.attColNum]}>
                           {lbl.attendanceText}
@@ -1868,7 +1868,7 @@ function RaportPdfDocument({
           )}
 
           <View style={styles.attSummaryCard} wrap={false}>
-            <Text style={styles.formulaLabel}>Ringkasan Perhitungan Akhir</Text>
+            <Text style={styles.formulaLabel}>{txt('pdf_att_summary_title')}</Text>
             <Text style={styles.attSummaryLine}>
               Jumlah pertemuan yang dihitung: {attDetail.countedCount} (rata-rata gabungan datar dari seluruh pertemuan yang dihitung, bukan dirata-rata per event).
             </Text>
@@ -1882,7 +1882,7 @@ function RaportPdfDocument({
               Nilai Komponen: {attDetail.componentFormula}
             </Text>
             <Text style={styles.attLegendText}>
-              Keterangan simbol: "0*" = pertemuan wajib tanpa data (dihitung 0); "-" = tidak dihitung (tidak hadir pada pertemuan tidak wajib atau bukan peserta). Subtotal kelompok bersifat informasi.
+              {txt('pdf_att_legend')}
             </Text>
           </View>
 
@@ -1907,7 +1907,7 @@ function RaportPdfDocument({
         {validItems.length === 0 ? (
           <View style={styles.emptyBlock}>
             <Text style={styles.emptyText}>
-              Belum ada rincian rata-rata per aspek penilaian sejawat pada periode ini.
+              {txt('pdf_aspects_empty')}
             </Text>
           </View>
         ) : (
@@ -2008,7 +2008,7 @@ function RaportPdfDocument({
                   />
                 </View>
                 {improveItems.length === 0 ? (
-                  <Text style={styles.emptyText}>Semua aspek telah tercantum di poin terkuat.</Text>
+                  <Text style={styles.emptyText}>{txt('pdf_aspects_improve_empty')}</Text>
                 ) : (
                   improveItems.map((item) => (
                     <View key={item.id} style={styles.focusItemRow}>
@@ -2050,7 +2050,7 @@ function RaportPdfDocument({
 
         {peerMessages.length === 0 ? (
           <View style={styles.emptyBlock}>
-            <Text style={styles.emptyText}>Belum ada pesan rekan pada periode ini.</Text>
+            <Text style={styles.emptyText}>{txt('pdf_peer_msg_empty')}</Text>
           </View>
         ) : (
           messageRows.map(([leftMsg, rightMsg], rowIdx) => {
@@ -2109,10 +2109,10 @@ function RaportPdfDocument({
                 <Text style={styles.linkTitle}>{att.title}</Text>
                 <Text style={styles.linkScope}>
                   {att.scope === 'individual'
-                    ? 'Pribadi'
+                    ? txt('pdf_attach_scope_personal')
                     : att.scope === 'department'
-                      ? 'Departemen'
-                      : 'Umum'}
+                      ? txt('pdf_attach_scope_dept')
+                      : txt('pdf_attach_scope_general')}
                 </Text>
               </View>
               {att.description ? <Text style={styles.linkDesc}>{att.description}</Text> : null}
@@ -2140,7 +2140,7 @@ function RaportPdfDocument({
           <Text style={styles.closingTitle}>{txt('pdf_closing_title')}</Text>
           <Text style={styles.closingDesc}>{txt('pdf_closing_desc')}</Text>
 
-          <Text style={styles.closingHeading}>Kontak Organisasi</Text>
+          <Text style={styles.closingHeading}>{txt('pdf_closing_contact_heading')}</Text>
           <View style={styles.contactGrid}>
             <View style={styles.contactItem}>
               <View style={styles.contactIconCircle}>
@@ -2153,7 +2153,7 @@ function RaportPdfDocument({
               <View style={styles.contactIconCircle}>
                 <MailIconWhite />
               </View>
-              <Text style={styles.contactLabel}>Informasi &amp; Bantuan</Text>
+              <Text style={styles.contactLabel}>{txt('pdf_closing_help_label')}</Text>
               <Text style={styles.contactValue}>{txt('pdf_closing_contact')}</Text>
             </View>
             <View style={styles.contactItem}>

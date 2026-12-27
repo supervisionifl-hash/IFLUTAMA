@@ -18,7 +18,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DEFAULT_PORTAL_URL,
   DEFAULT_QUESTION_ITEMS,
@@ -74,7 +74,11 @@ import {
   MAX_EMAILS_PER_RUN,
   sendInvitationViaGmail,
 } from '../../lib/gmailService';
-import { AdminEmailTemplateEditor } from './AdminEmailTemplateEditor';
+const AdminEmailTemplateEditor = lazy(() =>
+  import('./AdminEmailTemplateEditor').then((m) => ({
+    default: m.AdminEmailTemplateEditor,
+  })),
+);
 import { useBranding } from '../../lib/BrandingContext';
 import {
   loadAllPublishedRaports,
@@ -1531,7 +1535,7 @@ export function AdminSettingsTab({
                     </button>
                   )}
                 </div>
-                <p className="mt-1 text-[11px] text-[#64748B]">
+                <p className="mt-1 text-xs text-[#64748B]">
                   Kosong = tidak dikunci otomatis. Lewat 23.59 WIB otomatis menjadi &ldquo;Sudah ditutup&rdquo;.
                 </p>
               </div>
@@ -1548,7 +1552,7 @@ export function AdminSettingsTab({
                   <option value="closed">Ditutup (hanya baca)</option>
                 </select>
                 {closedNow && (
-                  <p className="mt-1 text-[11px] font-semibold text-[#92400E]">
+                  <p className="mt-1 text-xs font-semibold text-[#92400E]">
                     Saat ini berstatus Sudah ditutup.
                   </p>
                 )}
@@ -1850,7 +1854,7 @@ export function AdminSettingsTab({
               <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">
                 Pembersihan Data Contoh (<span className="font-mono">@ifl.local</span>)
               </h3>
-              <p className="mt-1 text-xs text-[#991B1B]/85 leading-relaxed">
+              <p className="mt-1 text-xs text-[#991B1B] leading-relaxed">
                 {sampleMembersInPeriod.length > 0
                   ? `Ditemukan ${sampleMembersInPeriod.length} anggota dengan email berakhiran @ifl.local pada periode ini. Data lain tidak akan disentuh.`
                   : 'Tidak ditemukan anggota data contoh (@ifl.local) pada periode ini.'}
@@ -1896,7 +1900,7 @@ export function AdminSettingsTab({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#FECACA]">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">Hapus Periode &ldquo;{period.name}&rdquo;</h3>
-            <p className="mt-1 text-xs text-[#991B1B]/85 leading-relaxed">
+            <p className="mt-1 text-xs text-[#991B1B] leading-relaxed">
               Menghapus permanen periode ini beserta seluruh {members.length} anggota, {assignments.length} pembagian,
               kode akses, log email, dan {responses.length} jawabannya. Periode lain (jika ada) tetap aman.
             </p>
@@ -1914,7 +1918,7 @@ export function AdminSettingsTab({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-[#991B1B]">Hapus Semua Data &amp; Semua Periode (0 Data)</h3>
-            <p className="mt-1 text-xs text-[#991B1B]/85 leading-relaxed">
+            <p className="mt-1 text-xs text-[#991B1B] leading-relaxed">
               Menghapus permanen seluruh <strong>{totalPeriodsCount} periode</strong> termasuk nama periode,
               anggota, pembagian, kode akses, log email, jawaban, dan pengaturan aktif. Aplikasi benar-benar kembali ke 0 data.
             </p>
@@ -2161,7 +2165,7 @@ export function AdminSettingsTab({
 
           {/* Live Preview */}
           <div className="lg:col-span-5 space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#64748B]">
               Pratinjau Langsung
             </p>
 
@@ -2169,11 +2173,11 @@ export function AdminSettingsTab({
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-xl bg-[#0F2544] px-3 py-2.5 flex items-center gap-2 text-white">
                 <BrandLogo size="sm" inverted brandingOverride={draftBranding} />
-                <span className="text-[11px] font-bold truncate">Sidebar</span>
+                <span className="text-xs font-bold truncate">Sidebar</span>
               </div>
               <div className="rounded-xl bg-white border border-[#DCE3EC] px-3 py-2.5 flex items-center gap-2 text-[#0F2544]">
                 <BrandLogo size="sm" brandingOverride={draftBranding} />
-                <span className="text-[11px] font-bold truncate">Header Web</span>
+                <span className="text-xs font-bold truncate">Header Web</span>
               </div>
             </div>
 
@@ -2191,15 +2195,15 @@ export function AdminSettingsTab({
                     pixelSize={Math.round(logoPdfSize * 0.65)}
                   />
                 </div>
-                <p className="text-[9px] font-bold uppercase tracking-widest text-[#5EEAD4]">
+                <p className="text-xs font-bold uppercase tracking-widest text-[#5EEAD4]">
                   {orgName || 'Indonesian Future Leaders'}
                 </p>
                 <p className="text-lg font-bold text-white leading-tight mt-0.5">Raport Anggota</p>
-                <p className="text-[10px] text-white/70 mt-0.5">Sampul PDF · {period.name}</p>
+                <p className="text-xs text-white/70 mt-0.5">Sampul PDF · {period.name}</p>
               </div>
               <div className="h-1.5 bg-[#0D9488]" />
               {/* Mini Content Page Header Preview */}
-              <div className="px-4 py-2.5 bg-[#F8FAFC] flex items-center justify-between gap-2 text-[9px] text-[#4A607A]">
+              <div className="px-4 py-2.5 bg-[#F8FAFC] flex items-center justify-between gap-2 text-xs text-[#4A607A]">
                 <div className="flex items-center gap-1.5 min-w-0">
                   {logoShowInPdfHeader && (
                     <BrandLogo brandingOverride={draftBranding} pixelSize={14} />
@@ -2284,15 +2288,25 @@ export function AdminSettingsTab({
             Sesuaikan gaya tampilan, warna tema, aksen tombol, dan seluruh tulisan untuk email kode akses, pemberitahuan raport terbit, serta pengingat penilaian.
           </p>
         </div>
-        <AdminEmailTemplateEditor
-          settings={emailSettings}
-          sampleMember={sampleForPreview}
-          periodName={period.name}
-          deadline={period.deadline}
-          portalUrl={formUrl}
-          onSaved={setEmailSettings}
-          onNotify={onNotify}
-        />
+        {(settingsGroup === 'all' || settingsGroup === 'email_template') && (
+          <Suspense
+            fallback={
+              <div className="p-6 text-center text-sm text-[var(--theme-ink-muted)]">
+                Memuat editor template email…
+              </div>
+            }
+          >
+            <AdminEmailTemplateEditor
+              settings={emailSettings}
+              sampleMember={sampleForPreview}
+              periodName={period.name}
+              deadline={period.deadline}
+              portalUrl={formUrl}
+              onSaved={setEmailSettings}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        )}
       </section>
 
       {/* Email Template Preview Modal (sandboxed iframe) */}

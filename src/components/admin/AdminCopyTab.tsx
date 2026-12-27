@@ -527,7 +527,7 @@ export function AdminCopyTab({ periodName, onNotify }: AdminCopyTabProps) {
                   <p><strong>{draft.pdf_label_role || 'Jabatan'}:</strong> Staff S&amp;R</p>
                   <p><strong>{draft.pdf_label_department || 'Departemen'}:</strong> Human Resources</p>
                 </div>
-                <p className="text-[11px] text-[#2D435E] pt-2 border-t border-[#0F2544]/12">
+                <p className="text-xs text-[#2D435E] pt-2 border-t border-[#0F2544]/12">
                   {draft.pdf_footer_left || DEFAULT_COPY_MAP.pdf_footer_left}
                 </p>
               </div>

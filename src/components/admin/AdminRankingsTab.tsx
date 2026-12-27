@@ -797,7 +797,7 @@ export function AdminRankingsTab({
                       <td className="py-3 px-4 font-semibold text-[#0F2544]">
                         {d.department}
                         {d.isManual && (
-                          <span className="ml-2 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
+                          <span className="ml-2 text-xs font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
                             Diubah manual
                           </span>
                         )}
@@ -864,12 +864,12 @@ export function AdminRankingsTab({
                       <p className="font-semibold text-[#0F2544]">
                         {item.name}
                         {item.isManual && (
-                          <span className="ml-2 text-[11px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
+                          <span className="ml-2 text-xs font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
                             Diubah manual
                           </span>
                         )}
                         {item.incompleteData && (
-                          <span className="ml-2 text-[11px] font-bold text-[#B45309] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
+                          <span className="ml-2 text-xs font-bold text-[#B45309] bg-[#FEF3C7] px-2 py-0.5 rounded-full">
                             Belum lengkap
                           </span>
                         )}
@@ -924,7 +924,7 @@ export function AdminRankingsTab({
               <h3 className="text-[16px] font-bold text-[#92400E]">
                 Nilai belum lengkap ({computed.incompleteMembers.length} anggota)
               </h3>
-              <p className="text-[13px] text-[#92400E]/90">
+              <p className="text-[13px] text-[#92400E]">
                 Secara bawaan tidak diikutkan dalam peringkat. Admin bisa memilih untuk mengikutkan secara manual.
               </p>
             </div>

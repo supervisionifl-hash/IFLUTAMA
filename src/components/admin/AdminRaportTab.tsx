@@ -19,7 +19,7 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useAppearance } from '../../lib/AppearanceContext';
 import { DEFAULT_PORTAL_URL } from '../../lib/constants';
 import { buildAppearancePdfOptions } from '../../lib/appearanceService';
@@ -115,7 +115,11 @@ import type {
   RaportInput,
 } from '../../lib/types';
 import { downloadCsvFile } from '../../lib/utils';
-import { AdminEmailTemplateEditor } from './AdminEmailTemplateEditor';
+const AdminEmailTemplateEditor = lazy(() =>
+  import('./AdminEmailTemplateEditor').then((m) => ({
+    default: m.AdminEmailTemplateEditor,
+  })),
+);
 import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
 import { AdminRankingsTab } from './AdminRankingsTab';
 
@@ -1562,10 +1566,10 @@ export function AdminRaportTab({
               {eventRecaps.map((er) => (
                 <div key={er.eventId} className="bg-white border border-[#DCE3EC] rounded-2xl p-3.5 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">
                       {er.eventType === 'program' ? 'Program' : 'Projek'}
                     </span>
-                    <span className="text-[11px] text-[#64748B] tabular-nums">
+                    <span className="text-xs text-[#64748B] tabular-nums">
                       {er.memberCount} staf · {er.completedMeetingCount} selesai
                     </span>
                   </div>
@@ -1578,10 +1582,10 @@ export function AdminRaportTab({
               {dirmanRecap.memberCount > 0 && (
                 <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-2xl p-3.5 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
                       Khusus Dirman
                     </span>
-                    <span className="text-[11px] text-[#1E40AF] tabular-nums">
+                    <span className="text-xs text-[#1E40AF] tabular-nums">
                       {dirmanRecap.memberCount} anggota · {dirmanRecap.completedMeetingCount} selesai
                     </span>
                   </div>
@@ -1637,7 +1641,7 @@ export function AdminRaportTab({
                     type="button"
                     disabled={connectingGmail}
                     onClick={handleConnectGmail}
-                    className="min-h-[32px] px-2.5 rounded-lg border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    className="min-h-[32px] px-2.5 rounded-lg border border-[#0D9488] bg-[#ECFDF9] hover:bg-[#CCFBF1] text-[#0B6B63] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <Mail className="w-3 h-3" />
                     <span>{connectingGmail ? 'Menghubungkan...' : 'Hubungkan Gmail'}</span>
@@ -1827,7 +1831,7 @@ export function AdminRaportTab({
                               <p className="font-semibold text-[#0F2544] group-hover:text-[#0D9488] transition-colors">
                                 {c.member.name}
                               </p>
-                              <p className="text-[11px] text-[#64748B]">
+                              <p className="text-xs text-[#64748B]">
                                 <span className="font-mono">{c.member.code}</span>
                                 {' · '}
                                 <span className={c.memberCategory === 'dirman' ? 'font-semibold text-[#1D4ED8]' : ''}>
@@ -1835,7 +1839,7 @@ export function AdminRaportTab({
                                 </span>
                                 {c.memberEventNames.length > 0 ? ` · ${c.memberEventNames.join(', ')}` : ''}
                               </p>
-                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0D9488]">
+                              <span className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0D9488]">
                                 <Edit3 className="w-3 h-3" />
                                 <span>
                                   Edit nilai
@@ -1863,7 +1867,7 @@ export function AdminRaportTab({
                             }
                           >
                             <span>{formatRaportScore(c.attendanceComponent)}</span>
-                            <span className="block text-[10px] text-[#64748B]">
+                            <span className="block text-xs text-[#64748B]">
                               {formatRaportScore(c.attendanceRaw)} / {formatRaportScore(c.activenessRaw)}
                             </span>
                           </td>
@@ -1873,7 +1877,7 @@ export function AdminRaportTab({
                             title="Klik untuk menyesuaikan nilai Peer"
                           >
                             <span>{formatRaportScore(c.peerScore)}</span>
-                            <span className="block text-[10px] text-[#64748B]">
+                            <span className="block text-xs text-[#64748B]">
                               {c.peerOverridden
                                 ? 'Manual'
                                 : `${c.peerRaterCount}/${c.peerExpectedCount}`}
@@ -1887,11 +1891,11 @@ export function AdminRaportTab({
                             <span className="font-mono font-bold text-[#0F2544] tabular-nums">
                               {formatRaportScore(c.finalScore)}
                             </span>
-                            <span className="block text-[11px] font-semibold text-[#0D9488]">
+                            <span className="block text-xs font-semibold text-[#0D9488]">
                               {c.grade}
                             </span>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap text-[11px]">
+                          <td className="py-3 px-3 whitespace-nowrap text-xs">
                             {pub ? (
                               <span className="inline-flex items-center gap-1 font-semibold text-[#0F766E]">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1904,7 +1908,7 @@ export function AdminRaportTab({
                               const eLog = raportEmailLogs[c.member.id];
                               if (eLog?.status === 'sent') {
                                 return (
-                                  <span className="block text-[10px] font-semibold text-[#0F766E] mt-0.5">
+                                  <span className="block text-xs font-semibold text-[#0F766E] mt-0.5">
                                     Email terkirim
                                   </span>
                                 );
@@ -1912,7 +1916,7 @@ export function AdminRaportTab({
                               if (eLog?.status === 'tidak terkirim') {
                                 return (
                                   <span
-                                    className="block text-[10px] font-semibold text-[#B45309] mt-0.5"
+                                    className="block text-xs font-semibold text-[#B45309] mt-0.5"
                                     title={eLog.error || 'Email belum diisi atau tidak valid'}
                                   >
                                     Email tidak terkirim
@@ -1922,7 +1926,7 @@ export function AdminRaportTab({
                               if (eLog?.status === 'failed') {
                                 return (
                                   <span
-                                    className="block text-[10px] font-semibold text-[#B91C1C] mt-0.5"
+                                    className="block text-xs font-semibold text-[#B91C1C] mt-0.5"
                                     title={eLog.error || 'Gagal mengirim email'}
                                   >
                                     Email gagal
@@ -1930,13 +1934,13 @@ export function AdminRaportTab({
                                 );
                               }
                               return (
-                                <span className="block text-[10px] text-[#64748B] mt-0.5">
+                                <span className="block text-xs text-[#64748B] mt-0.5">
                                   Email belum dikirim
                                 </span>
                               );
                             })()}
                             {hasChanges && (
-                              <span className="block text-[10px] font-semibold text-[#B45309] mt-0.5">
+                              <span className="block text-xs font-semibold text-[#B45309] mt-0.5">
                                 Ada perubahan (terbit ulang)
                               </span>
                             )}
@@ -1955,7 +1959,7 @@ export function AdminRaportTab({
                               <button
                                 type="button"
                                 onClick={() => openEditModal(c)}
-                                className="min-h-[30px] px-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F2544] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[30px] px-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-[#F1F5F9] text-[#0F2544] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                                 title="Edit nilai, catatan & lampiran individu"
                               >
                                 <Edit3 className="w-3 h-3" />
@@ -1997,7 +2001,7 @@ export function AdminRaportTab({
                                   <button
                                     type="button"
                                     onClick={() => handleUnpublish(c)}
-                                    className="min-h-[30px] px-2 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-[11px] font-semibold cursor-pointer"
+                                    className="min-h-[30px] px-2 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B91C1C] text-xs font-semibold cursor-pointer"
                                   >
                                     Batal
                                   </button>
@@ -2014,7 +2018,7 @@ export function AdminRaportTab({
                                       executePublishList([c]);
                                     }
                                   }}
-                                  className="min-h-[30px] px-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                  className="min-h-[30px] px-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                                 >
                                   Terbit
                                 </button>
@@ -2855,7 +2859,7 @@ export function AdminRaportTab({
             {liveEditPreview && (
               <div className="p-4 rounded-xl bg-[#0F2544] text-white flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[11px] uppercase tracking-wider text-[#5EEAD4] font-semibold">
+                  <p className="text-xs uppercase tracking-wider text-[#5EEAD4] font-semibold">
                     Pratinjau Nilai Akhir
                   </p>
                   <p className="text-xs text-white/80 mt-0.5 font-mono break-words">
@@ -2892,7 +2896,7 @@ export function AdminRaportTab({
                   className="w-full min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-white font-mono text-[16px] text-[#0F2544] disabled:bg-[#F4F7FA] disabled:text-[#334E68]"
                 />
                 {Object.values(editKpiMonthly).some((v) => (v ?? '').trim() !== '') && (
-                  <p className="mt-1 text-[11px] font-medium text-[#0B6B63]">
+                  <p className="mt-1 text-xs font-medium text-[#0B6B63]">
                     Otomatis dari rata-rata bulan terisi
                   </p>
                 )}
@@ -2904,7 +2908,7 @@ export function AdminRaportTab({
                 {usingMeetingMode ? (
                   <div className="min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-[#F4F7FA] flex items-center justify-between font-mono text-[15px] text-[#334E68]">
                     <span>{formatRaportScore(liveEditPreview?.attendanceRaw)}</span>
-                    <span className="text-[11px] font-sans text-[#64748B]">Otomatis</span>
+                    <span className="text-xs font-sans text-[#64748B]">Otomatis</span>
                   </div>
                 ) : (
                   <input
@@ -2924,7 +2928,7 @@ export function AdminRaportTab({
                 {usingMeetingMode ? (
                   <div className="min-h-[44px] px-3 rounded-xl border border-[#CBD5E1] bg-[#F4F7FA] flex items-center justify-between font-mono text-[15px] text-[#334E68]">
                     <span>{formatRaportScore(liveEditPreview?.activenessRaw)}</span>
-                    <span className="text-[11px] font-sans text-[#64748B]">Otomatis</span>
+                    <span className="text-xs font-sans text-[#64748B]">Otomatis</span>
                   </div>
                 ) : (
                   <input
@@ -2996,7 +3000,7 @@ export function AdminRaportTab({
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                 {periodMonths.map((m) => (
                   <div key={m.key}>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-0.5">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-0.5">
                       {m.short}
                     </label>
                     <input
@@ -3020,7 +3024,7 @@ export function AdminRaportTab({
                   .map((extraKey) => (
                     <div key={extraKey}>
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <label className="block text-[11px] font-semibold text-[#0B6B63] truncate">
+                        <label className="block text-xs font-semibold text-[#0B6B63] truncate">
                           {formatKpiMonthKey(extraKey).short}
                         </label>
                         <button
@@ -3465,28 +3469,38 @@ export function AdminRaportTab({
         size="4xl"
         zIndex={9994}
       >
-        <AdminEmailTemplateEditor
-          settings={emailSettings}
-          sampleMember={
-            computedList[0]?.member ?? {
-              id: 'preview',
-              code: '7K3M-9P2X-4W8Q',
-              codeHash: '',
-              name: 'Nadia Pramudita',
-              role: 'Executive Director',
-              department: 'Board of Directors',
-              division: 'Executive',
-              email: 'nadia@ifl.org',
-              active: true,
+        {emailTemplateOpen && (
+          <Suspense
+            fallback={
+              <div className="p-6 text-center text-sm text-[var(--theme-ink-muted)]">
+                Memuat editor template email…
+              </div>
             }
-          }
-          periodName={period.name}
-          deadline={period.deadline}
-          portalUrl={portalUrl}
-          initialKind="raport"
-          onSaved={setEmailSettings}
-          onNotify={onNotify}
-        />
+          >
+            <AdminEmailTemplateEditor
+              settings={emailSettings}
+              sampleMember={
+                computedList[0]?.member ?? {
+                  id: 'preview',
+                  code: '7K3M-9P2X-4W8Q',
+                  codeHash: '',
+                  name: 'Nadia Pramudita',
+                  role: 'Executive Director',
+                  department: 'Board of Directors',
+                  division: 'Executive',
+                  email: 'nadia@ifl.org',
+                  active: true,
+                }
+              }
+              periodName={period.name}
+              deadline={period.deadline}
+              portalUrl={portalUrl}
+              initialKind="raport"
+              onSaved={setEmailSettings}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        )}
       </Modal>
 
       {/* Single Raport Email Preview Modal */}
@@ -3810,7 +3824,7 @@ export function AdminRaportTab({
                   {unpublishAllFailures.map((f) => (
                     <li key={f.codeHash} className="py-1.5 flex items-start justify-between gap-2">
                       <span className="font-semibold">{f.memberName}</span>
-                      <span className="text-[#7F1D1D]/80 text-right">{f.reason}</span>
+                      <span className="text-[#991B1B] text-right">{f.reason}</span>
                     </li>
                   ))}
                 </ul>

@@ -827,7 +827,7 @@ export function AdminDataTab({
               </div>
             </div>
 
-            <p className="text-[11px] text-[#64748B] leading-relaxed">
+            <p className="text-xs text-[#64748B] leading-relaxed">
               Tips Excel/Sheets: format kolom <strong>kode</strong> sebagai <em>Teks (Plain Text)</em> agar angka 0 di depan tidak hilang.
               {sortedEvents.length === 0 ? (
                 <span className="text-[#B45309]"> Belum ada event terdaftar di periode ini — tambahkan event di tab Raport → Pertemuan sebelum mengisi kolom event.</span>
@@ -1358,7 +1358,7 @@ export function AdminDataTab({
                     onChange={(e) => setMJoinDate(e.target.value)}
                     className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white text-[15px] text-[#0F2544] focus:outline-none focus:border-[#0D9488]"
                   />
-                  <p className="mt-1 text-[11px] text-[#64748B]">
+                  <p className="mt-1 text-xs text-[#64748B]">
                     Kosong = sejak awal periode. Pertemuan sebelum tanggal ini tidak dihitung.
                   </p>
                 </div>
@@ -1447,7 +1447,7 @@ export function AdminDataTab({
                         if (groupEvents.length === 0) return null;
                         return (
                           <div key={typeKey}>
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#64748B] mb-1.5">
                               {typeKey === 'program' ? 'Program' : 'Projek'}
                             </p>
                             <div className="flex flex-wrap gap-2">
@@ -1482,7 +1482,7 @@ export function AdminDataTab({
                           </div>
                         );
                       })}
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-xs text-[#64748B]">
                         Staf dapat mengikuti 0, 1, atau banyak event sekaligus (Program maupun Projek).
                       </p>
                     </div>
@@ -1590,7 +1590,7 @@ export function AdminDataTab({
                               {cat !== 'staf' ? '—' : evNames.length > 0 ? evNames.join(', ') : 'Tanpa event'}
                             </p>
                             {m.joinDate && (
-                              <p className="text-[11px] text-[#0F766E] mt-0.5 font-mono">
+                              <p className="text-xs text-[#0F766E] mt-0.5 font-mono">
                                 Gabung: {m.joinDate}
                               </p>
                             )}

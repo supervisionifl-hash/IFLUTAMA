@@ -1,5 +1,6 @@
 import { Award, Building2, Lock, Star, Trophy } from 'lucide-react';
 import { useState } from 'react';
+import { useCopy } from '../lib/CopyContext';
 import { RANKING_CATEGORY_LABELS } from '../lib/rankingUtils';
 import type {
   Period,
@@ -41,7 +42,16 @@ export function MemberRankingsView({
   onNavigate,
   onLogout,
 }: MemberRankingsViewProps) {
+  const { t } = useCopy();
   const [activeCategory, setActiveCategory] = useState<RankingCategoryKey>('anggota_terbaik');
+
+  const categoryLabels: Record<RankingCategoryKey, string> = {
+    anggota_terbaik: t('rankings_cat_anggota') || RANKING_CATEGORY_LABELS.anggota_terbaik,
+    staff_terbaik: t('rankings_cat_staff') || RANKING_CATEGORY_LABELS.staff_terbaik,
+    manajer_terbaik: t('rankings_cat_manajer') || RANKING_CATEGORY_LABELS.manajer_terbaik,
+    direktur_terbaik: t('rankings_cat_direktur') || RANKING_CATEGORY_LABELS.direktur_terbaik,
+    departemen_terbaik: t('rankings_cat_departemen') || RANKING_CATEGORY_LABELS.departemen_terbaik,
+  };
 
   if (!snapshot) {
     return (
@@ -62,10 +72,10 @@ export function MemberRankingsView({
               </span>
               <div>
                 <h1 className="text-[20px] font-bold text-[#0F2544]">
-                  Peringkat {period.name}
+                  {t('rankings_title')} {period.name}
                 </h1>
                 <p className="text-[14px] text-[#334E68] mt-0.5">
-                  Status peringkat anggota periode ini.
+                  {t('rankings_subtitle')}
                 </p>
               </div>
             </div>
@@ -73,9 +83,9 @@ export function MemberRankingsView({
             <div className="rounded-[20px] bg-white/80 border border-[#0F2544]/12 p-6 flex items-start gap-3.5">
               <Lock className="w-6 h-6 text-[#0F2544] shrink-0 mt-0.5" />
               <div>
-                <p className="text-[16px] font-bold text-[#0F2544]">Peringkat belum terbit</p>
+                <p className="text-[16px] font-bold text-[#0F2544]">{t('rankings_unpublished_title')}</p>
                 <p className="mt-1 text-[16px] text-[#334E68] leading-relaxed">
-                  Peringkat periode <strong>{period.name}</strong> masih disiapkan Supervision &amp; Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.
+                  {t('rankings_unpublished_desc')} ({period.name})
                 </p>
               </div>
             </div>
@@ -104,18 +114,18 @@ export function MemberRankingsView({
             <div>
               <h1 className="text-[22px] sm:text-[24px] font-bold text-[#0F2544] flex items-center gap-2">
                 <Trophy className="w-6 h-6 text-[#B45309]" />
-                <span>Peringkat {period.name}</span>
+                <span>{t('rankings_title')} {period.name}</span>
               </h1>
               <p className="text-[14px] text-[#334E68] mt-1">
                 {snapshot.displayMode === 'top3'
-                  ? 'Menampilkan 3 peringkat teratas di setiap kategori.'
-                  : 'Menampilkan urutan lengkap di setiap kategori.'}
+                  ? t('rankings_top3_desc')
+                  : t('rankings_full_desc')}
                 {snapshot.publishedAt ? ` · Diterbitkan ${formatDateTimeWib(snapshot.publishedAt)}` : ''}
               </p>
             </div>
             {snapshot.displayMode === 'top3' && (
               <span className="px-3 py-1 rounded-full bg-[#FEF3C7] text-[#92400E] text-[12px] font-bold">
-                Top 3 saja
+                {t('rankings_top3_badge')}
               </span>
             )}
           </div>
@@ -187,7 +197,7 @@ export function MemberRankingsView({
                   : 'bg-white text-[#334E68] border border-[#0F2544]/10 hover:bg-[#F8FAFC]'
               }`}
             >
-              {RANKING_CATEGORY_LABELS[cat]}
+              {categoryLabels[cat]}
             </button>
           ))}
         </div>
@@ -201,14 +211,14 @@ export function MemberRankingsView({
               <Award className="w-5 h-5 text-[#0B6B63]" />
             )}
             <h2 className="text-[17px] font-bold text-[#0F2544]">
-              {RANKING_CATEGORY_LABELS[activeCategory]}
+              {categoryLabels[activeCategory]}
             </h2>
           </div>
 
           {activeCategory === 'departemen_terbaik' ? (
             snapshot.categories.departemen_terbaik.length === 0 ? (
               <div className="p-10 text-center text-[14px] text-[#52637A]">
-                Belum ada data peringkat pada kategori ini.
+                {t('rankings_empty_cat')}
               </div>
             ) : (
               <div className="divide-y divide-[#0F2544]/10">
@@ -258,7 +268,7 @@ export function MemberRankingsView({
             )
           ) : snapshot.categories[activeCategory].length === 0 ? (
             <div className="p-10 text-center text-[14px] text-[#52637A]">
-              Belum ada data peringkat pada kategori ini.
+              {t('rankings_empty_cat')}
             </div>
           ) : (
             <div className="divide-y divide-[#0F2544]/10">

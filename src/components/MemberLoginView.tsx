@@ -159,7 +159,7 @@ export function MemberLoginView({ periodName, onSuccess, onOpenAdmin }: MemberLo
                   onChange={(e) => handleChange(e.target.value)}
                   placeholder="XXXX-XXXX-XXXX"
                   aria-invalid={Boolean(error)}
-                  className="ios-input min-h-[54px] sm:min-h-[60px] text-center font-mono text-[19px] sm:text-[22px] font-semibold tracking-[0.14em] uppercase placeholder:text-[#5C6E86]/70 placeholder:tracking-[0.12em] disabled:opacity-60"
+                  className="ios-input min-h-[54px] sm:min-h-[60px] text-center font-mono text-[19px] sm:text-[22px] font-semibold tracking-[0.14em] uppercase placeholder:text-[#475569] placeholder:tracking-[0.12em] disabled:opacity-60"
                 />
               </div>
 

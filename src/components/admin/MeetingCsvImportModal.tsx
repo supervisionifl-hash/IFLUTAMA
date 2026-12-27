@@ -524,7 +524,7 @@ export function MeetingCsvImportModal({
       busy={busy}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-[#64748B]">
+          <p className="text-xs text-[#64748B]">
             Format file: UTF-8, pemisah koma (<span className="font-mono">,</span>) atau titik koma (<span className="font-mono">;</span>).
           </p>
           <div className="flex items-center gap-2">
@@ -671,7 +671,7 @@ export function MeetingCsvImportModal({
                       Mencakup <strong>{selectedScope.meetings.length} pertemuan</strong> dan{' '}
                       <strong>{selectedScopeTemplate.participantCount} peserta unik</strong> (nilai yang sudah tersimpan ikut terisi di template).
                     </p>
-                    <p className="text-[11px] text-[#64748B]">
+                    <p className="text-xs text-[#64748B]">
                       Satu baris per anggota dengan kolom per pertemuan: <span className="font-mono">Nama Pertemuan | Kehadiran</span> &amp; <span className="font-mono">| Keaktifan</span> (wajib, kosong = 0*), atau <span className="font-mono">| Hadir</span> (tidak wajib, isi &quot;ya&quot;/kosong). Sel non-peserta bertanda <span className="font-mono">-</span> dan dilewati otomatis.
                     </p>
                   </div>
@@ -736,7 +736,7 @@ export function MeetingCsvImportModal({
                           {eventAttPreview.columns.map((col) => (
                             <th key={col.meetingId} className="py-2 px-2.5 text-center border-l border-[#E2E8F0]">
                               <div className="font-semibold text-[#0F2544]">{col.meetingName}</div>
-                              <div className="text-[10px] font-normal text-[#64748B]">
+                              <div className="text-xs font-normal text-[#64748B]">
                                 {col.sifat === 'wajib' ? 'Hadir / Aktif' : 'Hadir'}
                               </div>
                             </th>
@@ -990,10 +990,10 @@ export function MeetingCsvImportModal({
             <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
               <div className="text-xs text-[#334E68] space-y-1">
                 <p className="font-bold text-[#0F2544]">Kolom CSV Daftar Pertemuan:</p>
-                <p className="font-mono text-[11px] bg-white border border-[#DCE3EC] rounded-lg px-2.5 py-1.5">
+                <p className="font-mono text-xs bg-white border border-[#DCE3EC] rounded-lg px-2.5 py-1.5">
                   nama, tanggal, urutan, jenis, event, sifat, dirman_ikut, status
                 </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-[#475569]">
+                <ul className="list-disc pl-4 space-y-0.5 text-xs text-[#475569]">
                   <li><strong>jenis</strong>: <span className="font-mono">event</span>, <span className="font-mono">bersama</span>, atau <span className="font-mono">dirman</span>.</li>
                   <li><strong>event</strong>: wajib jika jenis <span className="font-mono">event</span>; pisahkan beberapa event dengan <span className="font-mono">|</span> (mis. <span className="font-mono">Aku Pintar 1|GTG</span>). Pastikan event sudah ada.</li>
                   <li><strong>tanggal</strong>: <span className="font-mono">YYYY-MM-DD</span> atau <span className="font-mono">DD/MM/YYYY</span> (boleh kosong).</li>
@@ -1131,10 +1131,10 @@ export function MeetingCsvImportModal({
             <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-3">
               <div className="text-xs text-[#334E68] space-y-1">
                 <p className="font-bold text-[#0F2544]">Kolom CSV Daftar Event (Program &amp; Projek):</p>
-                <p className="font-mono text-[11px] bg-white border border-[#DCE3EC] rounded-lg px-2.5 py-1.5">
+                <p className="font-mono text-xs bg-white border border-[#DCE3EC] rounded-lg px-2.5 py-1.5">
                   nama, jenis, urutan
                 </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-[#475569]">
+                <ul className="list-disc pl-4 space-y-0.5 text-xs text-[#475569]">
                   <li><strong>jenis</strong>: <span className="font-mono">program</span> atau <span className="font-mono">projek</span>.</li>
                   <li><strong>urutan</strong>: angka urutan tampil (opsional; otomatis berurutan jika kosong).</li>
                   <li>Event dengan nama yang sama akan diperbarui tanpa menghapus anggota atau pertemuan yang sudah terhubung.</li>

@@ -491,12 +491,12 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                   active
                     ? `bg-[#0F2544] text-white font-semibold shadow-sm cursor-pointer ${isLiquid ? 'lq-nav-active' : ''}`
                     : disabled
-                      ? 'text-[#334E68]/50 cursor-not-allowed'
+                      ? 'text-ink-muted opacity-65 cursor-not-allowed'
                       : 'text-[#0F2544] font-medium hover:bg-[#0F2544]/[0.08] hover:translate-x-0.5 cursor-pointer'
                 }`}
               >
                 <Icon className="w-5 h-5 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <span className="truncate">{t(`admin_nav_${item.key}`) || item.label}</span>
               </button>
             );
           })}
@@ -602,10 +602,10 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
               </div>
               <div>
                 <h2 className="text-[26px] font-bold text-[#0F2544] tracking-tight">
-                  Mulai dari awal
+                  {t('admin_empty_title')}
                 </h2>
                 <p className="mt-2 text-[16px] text-[#4A5D75] leading-relaxed">
-                  Belum ada data tersimpan. Buat periode pertama untuk mulai menambahkan anggota dan mengatur penilaian.
+                  {t('admin_empty_desc')}
                 </p>
               </div>
 
@@ -642,7 +642,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
                   className="ios-btn ios-btn-primary w-full"
                 >
                   <Plus className="w-5 h-5" />
-                  <span>{creatingFirst ? 'Membuat periode...' : 'Buat Periode Baru'}</span>
+                  <span>{creatingFirst ? 'Membuat periode...' : t('admin_create_period_btn')}</span>
                 </button>
               </form>
             </section>

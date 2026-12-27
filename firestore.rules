@@ -529,7 +529,7 @@ service cloud.firestore {
         && incoming().keys().hasAll(['texts', 'updatedAt'])
         && incoming().keys().hasOnly(['texts', 'updatedAt'])
         && incoming().texts is map
-        && incoming().texts.size() <= 120
+        && incoming().texts.size() <= 400
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && docId == 'main';
     }

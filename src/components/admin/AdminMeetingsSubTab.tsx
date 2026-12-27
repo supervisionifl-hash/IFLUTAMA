@@ -768,7 +768,7 @@ export function AdminMeetingsSubTab({
                           >
                             <div className="min-w-0">
                               <p className="text-sm font-semibold text-[#0F2544] truncate">{ev.name}</p>
-                              <p className="text-[11px] text-[#64748B] tabular-nums">
+                              <p className="text-xs text-[#64748B] tabular-nums">
                                 Urutan {ev.order} · {usage.members} anggota · {usage.meetings} pertemuan
                               </p>
                             </div>
@@ -874,7 +874,7 @@ export function AdminMeetingsSubTab({
                   <h4 className="text-sm font-bold text-[#0F2544]">
                     {grp.title} ({grp.items.length})
                   </h4>
-                  <p className="text-[11px] text-[#64748B]">{grp.subtitle}</p>
+                  <p className="text-xs text-[#64748B]">{grp.subtitle}</p>
                 </div>
                 <div className="flex items-center gap-3">
                   {(grp.key === 'bersama' || grp.key === 'dirman') && grp.items.length > 0 && (
@@ -930,7 +930,7 @@ export function AdminMeetingsSubTab({
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-bold text-[#0F2544]">{mt.name}</p>
                             <span
-                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                              className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
                                 mt.status === 'selesai'
                                   ? 'bg-[#ECFDF9] text-[#0F766E] border border-[#99F6E4]'
                                   : 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]'
@@ -938,7 +938,7 @@ export function AdminMeetingsSubTab({
                             >
                               {mt.status === 'selesai' ? 'Selesai (Dihitung)' : 'Draf'}
                             </span>
-                            <span className="text-[11px] font-semibold text-[#334E68]">
+                            <span className="text-xs font-semibold text-[#334E68]">
                               {mt.sifat === 'wajib' ? 'Wajib' : 'Tidak Wajib'}
                             </span>
                           </div>
@@ -1228,7 +1228,7 @@ export function AdminMeetingsSubTab({
                   })}
                 </div>
               )}
-              <p className="text-[11px] text-[#64748B]">Pertemuan jenis Event selalu bersifat <strong>Wajib</strong>.</p>
+              <p className="text-xs text-[#64748B]">Pertemuan jenis Event selalu bersifat <strong>Wajib</strong>.</p>
             </div>
           )}
 
@@ -1561,7 +1561,7 @@ export function AdminMeetingsSubTab({
                           <td className="py-2 px-3 font-semibold text-[#0F2544]">
                             <div>{p.name}</div>
                             {beforeJoin && (
-                              <div className="text-[11px] font-medium text-[#64748B]">
+                              <div className="text-xs font-medium text-[#64748B]">
                                 Sebelum bergabung ({p.joinDate}) — tidak dihitung
                               </div>
                             )}

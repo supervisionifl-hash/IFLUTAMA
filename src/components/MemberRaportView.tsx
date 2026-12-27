@@ -248,9 +248,9 @@ export function MemberRaportView({
             <div className="rounded-[20px] bg-white/80 border border-[#0F2544]/12 p-6 flex items-start gap-3.5">
               <Lock className="w-6 h-6 text-[#0F2544] shrink-0 mt-0.5" />
               <div>
-                <p className="text-[16px] font-bold text-[#0F2544]">Raport belum terbit</p>
+                <p className="text-[16px] font-bold text-[#0F2544]">{t('raport_unpublished_title')}</p>
                 <p className="mt-1 text-[16px] text-[#334E68] leading-relaxed">
-                  Raport periode <strong>{period.name}</strong> masih disiapkan Supervision &amp; Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.
+                  {t('raport_unpublished_desc')} ({period.name})
                 </p>
               </div>
             </div>

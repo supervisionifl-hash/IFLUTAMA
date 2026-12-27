@@ -55,7 +55,7 @@ export function MemberPortalHeader({
     { key: 'home', label: labels?.home || t('nav_home') || 'Beranda', icon: Home },
     { key: 'peer', label: labels?.peer || t('nav_peer') || 'Nilai Teman', icon: ClipboardCheck, badge: peerBadge },
     { key: 'raters', label: labels?.raters || t('nav_raters') || 'Penilaiku', icon: Users, badge: ratersBadge },
-    { key: 'rankings', label: labels?.rankings || 'Peringkat', icon: Trophy },
+    { key: 'rankings', label: labels?.rankings || t('nav_rankings') || 'Peringkat', icon: Trophy },
     { key: 'profile', label: labels?.profile || t('nav_profile') || 'Profil Saya', icon: UserCircle2, dot: Boolean(raportReady) },
   ];
 

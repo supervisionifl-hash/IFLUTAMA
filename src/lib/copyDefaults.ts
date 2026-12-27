@@ -14,6 +14,7 @@ export type CopyGroupId =
   | 'beranda'
   | 'nilai_teman'
   | 'penilaiku'
+  | 'peringkat'
   | 'profil_raport'
   | 'admin'
   | 'pdf';
@@ -48,7 +49,12 @@ export const COPY_GROUPS: CopyGroupDef[] = [
   {
     id: 'penilaiku',
     label: 'Penilaiku & WhatsApp',
-    description: 'Judul halaman Penilaiku, tombol pengingat WA, dan templat pesan default.',
+    description: 'Judul halaman Penilaiku, pesan kosong, tombol pengingat WA, dan templat pesan default.',
+  },
+  {
+    id: 'peringkat',
+    label: 'Peringkat',
+    description: 'Judul halaman, nama kategori, label badge, dan pesan saat peringkat belum terbit atau kosong.',
   },
   {
     id: 'profil_raport',
@@ -73,6 +79,7 @@ export const COPY_FIELDS: CopyFieldDef[] = [
   { key: 'nav_home', label: 'Menu Beranda', group: 'identitas', defaultValue: 'Beranda', maxLength: 30 },
   { key: 'nav_peer', label: 'Menu Nilai Teman', group: 'identitas', defaultValue: 'Nilai Teman', maxLength: 30 },
   { key: 'nav_raters', label: 'Menu Penilaiku', group: 'identitas', defaultValue: 'Penilaiku', maxLength: 30 },
+  { key: 'nav_rankings', label: 'Menu Peringkat', group: 'identitas', defaultValue: 'Peringkat', maxLength: 30 },
   { key: 'nav_profile', label: 'Menu Profil Saya', group: 'identitas', defaultValue: 'Profil Saya', maxLength: 30 },
   { key: 'nav_logout', label: 'Tombol Keluar', group: 'identitas', defaultValue: 'Keluar', maxLength: 24 },
   {
@@ -164,6 +171,11 @@ export const COPY_FIELDS: CopyFieldDef[] = [
     maxLength: 200,
   },
   { key: 'home_profile_btn', label: 'Tombol Buka Profil Saya', group: 'beranda', defaultValue: 'Buka Profil Saya', maxLength: 40 },
+  { key: 'home_status_period_label', label: 'Label Status Periode', group: 'beranda', defaultValue: 'Status Periode', maxLength: 50 },
+  { key: 'home_period_open_text', label: 'Status Periode Dibuka', group: 'beranda', defaultValue: 'Penilaian sedang dibuka.', maxLength: 80 },
+  { key: 'home_period_closed_text', label: 'Status Periode Ditutup', group: 'beranda', defaultValue: 'Sudah ditutup.', maxLength: 80 },
+  { key: 'home_raport_ready_status', label: 'Status Raport Terbit (Beranda)', group: 'beranda', defaultValue: 'Raport sudah terbit dan siap diunduh di Profil Saya.', maxLength: 140 },
+  { key: 'home_raport_wait_status', label: 'Status Raport Belum Terbit (Beranda)', group: 'beranda', defaultValue: 'Raport belum terbit — menunggu Supervision & Recruitment (HRD).', maxLength: 140 },
 
   // Nilai Teman & Formulir
   {
@@ -181,6 +193,16 @@ export const COPY_FIELDS: CopyFieldDef[] = [
   { key: 'complete_title', label: 'Judul Halaman Selesai', group: 'nilai_teman', defaultValue: 'Terima kasih', maxLength: 60 },
   { key: 'complete_btn_list', label: 'Tombol Lihat Daftar Teman (Selesai)', group: 'nilai_teman', defaultValue: 'Lihat Daftar Teman', maxLength: 40 },
   { key: 'complete_btn_profile', label: 'Tombol Buka Profil (Selesai)', group: 'nilai_teman', defaultValue: 'Buka Profil Saya', maxLength: 40 },
+  { key: 'peer_closed_title', label: 'Judul Banner Ditutup', group: 'nilai_teman', defaultValue: 'Sudah ditutup.', maxLength: 60 },
+  { key: 'peer_instrument_title', label: 'Judul Tentang Instrumen', group: 'nilai_teman', defaultValue: 'Tentang Instrumen Penilaian', maxLength: 80 },
+  { key: 'peer_table_col_num', label: 'Header Tabel: Nomor Pertanyaan', group: 'nilai_teman', defaultValue: 'Nomor Pertanyaan', maxLength: 50 },
+  { key: 'peer_table_col_source', label: 'Header Tabel: Sumber Indikator', group: 'nilai_teman', defaultValue: 'Sumber Indikator', maxLength: 50 },
+  { key: 'peer_notes_heading', label: 'Label Catatan Penyusunan', group: 'nilai_teman', defaultValue: 'Catatan Penyusunan:', maxLength: 50 },
+  { key: 'peer_ref_heading', label: 'Label Referensi', group: 'nilai_teman', defaultValue: 'Referensi:', maxLength: 40 },
+  { key: 'peer_search_placeholder', label: 'Placeholder Cari Teman', group: 'nilai_teman', defaultValue: 'Cari nama teman...', maxLength: 60 },
+  { key: 'peer_empty_title', label: 'Pesan Kosong: Judul Daftar Teman', group: 'nilai_teman', defaultValue: 'Belum ada teman yang perlu dinilai.', maxLength: 120 },
+  { key: 'peer_empty_desc', label: 'Pesan Kosong: Deskripsi Daftar Teman', group: 'nilai_teman', defaultValue: 'Kalau ini tidak sesuai, hubungi tim Supervision & Recruitment (HRD) ya.', multiline: true, maxLength: 200 },
+  { key: 'peer_search_empty', label: 'Pesan Kosong: Pencarian Teman', group: 'nilai_teman', defaultValue: 'Nama tidak ditemukan.', maxLength: 80 },
 
   // Penilaiku & WhatsApp
   { key: 'raters_title', label: 'Judul Halaman Penilaiku', group: 'penilaiku', defaultValue: 'Penilaiku', maxLength: 60 },
@@ -205,12 +227,32 @@ export const COPY_FIELDS: CopyFieldDef[] = [
     maxLength: 500,
     hint: 'Variabel: {nama}, {namaku}, {periode}, {tenggat}.',
   },
+  { key: 'raters_disabled_title', label: 'Judul Saat Fitur Penilaiku Dimatikan', group: 'penilaiku', defaultValue: 'Fitur Penilaiku sedang dinonaktifkan Supervision & Recruitment (HRD)', maxLength: 140 },
+  { key: 'raters_empty_all', label: 'Pesan Kosong Daftar Penilai', group: 'penilaiku', defaultValue: 'Belum ada daftar penilai yang ditugaskan untukmu.', maxLength: 140 },
+  { key: 'raters_all_done', label: 'Pesan Semua Sudah Menilai', group: 'penilaiku', defaultValue: 'Semua rekan yang ditugaskan sudah mengisi penilaian untukmu. Terima kasih!', maxLength: 160 },
+
+  // Peringkat
+  { key: 'rankings_title', label: 'Judul Halaman Peringkat', group: 'peringkat', defaultValue: 'Peringkat', maxLength: 60 },
+  { key: 'rankings_subtitle', label: 'Subjudul Peringkat Belum Terbit', group: 'peringkat', defaultValue: 'Status peringkat anggota periode ini.', maxLength: 120 },
+  { key: 'rankings_unpublished_title', label: 'Judul Status Belum Terbit', group: 'peringkat', defaultValue: 'Peringkat belum terbit', maxLength: 80 },
+  { key: 'rankings_unpublished_desc', label: 'Pesan Status Belum Terbit', group: 'peringkat', defaultValue: 'Peringkat periode ini masih disiapkan Supervision & Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.', multiline: true, maxLength: 260 },
+  { key: 'rankings_top3_badge', label: 'Label Badge Top 3', group: 'peringkat', defaultValue: 'Top 3 saja', maxLength: 40 },
+  { key: 'rankings_top3_desc', label: 'Keterangan Mode Top 3', group: 'peringkat', defaultValue: 'Menampilkan 3 peringkat teratas di setiap kategori.', maxLength: 120 },
+  { key: 'rankings_full_desc', label: 'Keterangan Mode Lengkap', group: 'peringkat', defaultValue: 'Menampilkan urutan lengkap di setiap kategori.', maxLength: 120 },
+  { key: 'rankings_cat_anggota', label: 'Kategori Anggota Terbaik', group: 'peringkat', defaultValue: 'Anggota Terbaik', maxLength: 50 },
+  { key: 'rankings_cat_staff', label: 'Kategori Staff Terbaik', group: 'peringkat', defaultValue: 'Staff Terbaik', maxLength: 50 },
+  { key: 'rankings_cat_manajer', label: 'Kategori Manajer Terbaik', group: 'peringkat', defaultValue: 'Manajer Terbaik', maxLength: 50 },
+  { key: 'rankings_cat_direktur', label: 'Kategori Direktur Terbaik', group: 'peringkat', defaultValue: 'Direktur Terbaik', maxLength: 50 },
+  { key: 'rankings_cat_departemen', label: 'Kategori Departemen Terbaik', group: 'peringkat', defaultValue: 'Departemen Terbaik', maxLength: 50 },
+  { key: 'rankings_empty_cat', label: 'Pesan Kosong Kategori Peringkat', group: 'peringkat', defaultValue: 'Belum ada data peringkat untuk kategori ini.', maxLength: 140 },
 
   // Profil Saya & Raport Web
   { key: 'profile_title', label: 'Judul Halaman Profil Saya', group: 'profil_raport', defaultValue: 'Profil Saya', maxLength: 60 },
   { key: 'profile_subtitle', label: 'Subjudul Profil Saya', group: 'profil_raport', defaultValue: 'Identitas anggota, riwayat periode, raport, dan kenyamanan layar.', maxLength: 160 },
   { key: 'profile_raport_section', label: 'Judul Bagian Raport', group: 'profil_raport', defaultValue: 'Raport Periode Ini', maxLength: 60 },
   { key: 'profile_raport_note', label: 'Catatan Ringkas Raport Web', group: 'profil_raport', defaultValue: 'Rincian lengkap, rumus, pesan rekan, dan lampiran ada di PDF raport.', multiline: true, maxLength: 240 },
+  { key: 'raport_unpublished_title', label: 'Judul Status Raport Belum Terbit', group: 'profil_raport', defaultValue: 'Raport belum terbit', maxLength: 80 },
+  { key: 'raport_unpublished_desc', label: 'Pesan Status Raport Belum Terbit', group: 'profil_raport', defaultValue: 'Raport periode ini masih disiapkan Supervision & Recruitment (HRD). Cek lagi setelah ada pemberitahuan terbit.', multiline: true, maxLength: 260 },
   { key: 'profile_download_pdf_btn', label: 'Tombol Unduh PDF', group: 'profil_raport', defaultValue: 'Unduh PDF Raport', maxLength: 48 },
   { key: 'profile_preview_pdf_btn', label: 'Tombol Pratinjau PDF', group: 'profil_raport', defaultValue: 'Pratinjau PDF', maxLength: 48 },
   { key: 'profile_history_section', label: 'Judul Riwayat Periode', group: 'profil_raport', defaultValue: 'Riwayat Periode', maxLength: 60 },
@@ -222,6 +264,16 @@ export const COPY_FIELDS: CopyFieldDef[] = [
   { key: 'admin_group_manage', label: 'Grup Menu Kelola', group: 'admin', defaultValue: 'Kelola', maxLength: 30 },
   { key: 'admin_group_monitor', label: 'Grup Menu Pantau', group: 'admin', defaultValue: 'Pantau', maxLength: 30 },
   { key: 'admin_group_settings', label: 'Grup Menu Pengaturan', group: 'admin', defaultValue: 'Pengaturan', maxLength: 30 },
+  { key: 'admin_nav_overview', label: 'Menu Admin: Beranda', group: 'admin', defaultValue: 'Beranda', maxLength: 40 },
+  { key: 'admin_nav_members', label: 'Menu Admin: Anggota', group: 'admin', defaultValue: 'Anggota', maxLength: 40 },
+  { key: 'admin_nav_attendance', label: 'Menu Admin: Kehadiran & Keaktifan', group: 'admin', defaultValue: 'Kehadiran & Keaktifan', maxLength: 50 },
+  { key: 'admin_nav_kpi', label: 'Menu Admin: KPI', group: 'admin', defaultValue: 'KPI', maxLength: 30 },
+  { key: 'admin_nav_peer', label: 'Menu Admin: Peer Assessment', group: 'admin', defaultValue: 'Peer Assessment', maxLength: 40 },
+  { key: 'admin_nav_raport', label: 'Menu Admin: Raport', group: 'admin', defaultValue: 'Raport', maxLength: 40 },
+  { key: 'admin_nav_settings', label: 'Menu Admin: Pengaturan', group: 'admin', defaultValue: 'Pengaturan', maxLength: 40 },
+  { key: 'admin_empty_title', label: 'Judul Saat Belum Ada Periode', group: 'admin', defaultValue: 'Mulai dari awal', maxLength: 80 },
+  { key: 'admin_empty_desc', label: 'Pesan Saat Belum Ada Periode', group: 'admin', defaultValue: 'Belum ada data tersimpan. Buat periode pertama untuk mulai menambahkan anggota dan mengatur penilaian.', multiline: true, maxLength: 220 },
+  { key: 'admin_create_period_btn', label: 'Tombol Buat Periode Baru', group: 'admin', defaultValue: 'Buat Periode Baru', maxLength: 48 },
 
   // PDF Raport (semua judul & teks tetap)
   { key: 'pdf_doc_title', label: 'Judul Dokumen Sampul PDF', group: 'pdf', defaultValue: 'Raport Kinerja Anggota', maxLength: 80 },
@@ -347,6 +399,28 @@ export const COPY_FIELDS: CopyFieldDef[] = [
     multiline: true,
     maxLength: 240,
   },
+  { key: 'pdf_closing_contact_heading', label: 'Judul Bagian Kontak (Penutup)', group: 'pdf', defaultValue: 'Kontak Organisasi', maxLength: 60 },
+  { key: 'pdf_closing_help_label', label: 'Label Informasi & Bantuan (Penutup)', group: 'pdf', defaultValue: 'Informasi & Bantuan', maxLength: 60 },
+  { key: 'pdf_att_label_category', label: 'Label Kategori (Kehadiran)', group: 'pdf', defaultValue: 'Kategori', maxLength: 40 },
+  { key: 'pdf_att_label_events', label: 'Label Event yang Diikuti (Kehadiran)', group: 'pdf', defaultValue: 'Event yang Diikuti', maxLength: 50 },
+  { key: 'pdf_att_no_events', label: 'Teks Kosong Event (Kehadiran)', group: 'pdf', defaultValue: 'Tidak mengikuti event', maxLength: 80 },
+  { key: 'pdf_att_empty', label: 'Pesan Kosong Pertemuan (Kehadiran)', group: 'pdf', defaultValue: 'Tidak ada pertemuan selesai yang diikuti pada periode ini.', multiline: true, maxLength: 180 },
+  { key: 'pdf_att_th_meeting', label: 'Header Tabel Kehadiran: Pertemuan', group: 'pdf', defaultValue: 'Pertemuan', maxLength: 40 },
+  { key: 'pdf_att_th_date', label: 'Header Tabel Kehadiran: Tanggal', group: 'pdf', defaultValue: 'Tanggal', maxLength: 40 },
+  { key: 'pdf_att_th_type', label: 'Header Tabel Kehadiran: Sifat', group: 'pdf', defaultValue: 'Sifat', maxLength: 40 },
+  { key: 'pdf_att_th_attendance', label: 'Header Tabel Kehadiran: Kehadiran', group: 'pdf', defaultValue: 'Kehadiran', maxLength: 40 },
+  { key: 'pdf_att_th_activeness', label: 'Header Tabel Kehadiran: Keaktifan', group: 'pdf', defaultValue: 'Keaktifan', maxLength: 40 },
+  { key: 'pdf_att_type_mandatory', label: 'Label Pertemuan Wajib', group: 'pdf', defaultValue: 'Wajib', maxLength: 30 },
+  { key: 'pdf_att_type_optional', label: 'Label Pertemuan Tidak Wajib', group: 'pdf', defaultValue: 'Tidak Wajib', maxLength: 30 },
+  { key: 'pdf_att_summary_title', label: 'Judul Ringkasan Perhitungan Akhir', group: 'pdf', defaultValue: 'Ringkasan Perhitungan Akhir', maxLength: 80 },
+  { key: 'pdf_att_legend', label: 'Keterangan Simbol Tabel Kehadiran', group: 'pdf', defaultValue: 'Keterangan simbol: "0*" = pertemuan wajib tanpa data (dihitung 0); "-" = tidak dihitung (tidak hadir pada pertemuan tidak wajib atau bukan peserta). Subtotal kelompok bersifat informasi.', multiline: true, maxLength: 340 },
+  { key: 'pdf_peer_empty_msg', label: 'Pesan Kosong Penilaian Sejawat', group: 'pdf', defaultValue: 'Belum ada penilaian sejawat yang masuk pada periode ini.', multiline: true, maxLength: 180 },
+  { key: 'pdf_aspects_empty', label: 'Pesan Kosong Rata-rata Aspek', group: 'pdf', defaultValue: 'Belum ada rincian rata-rata per aspek penilaian sejawat pada periode ini.', multiline: true, maxLength: 180 },
+  { key: 'pdf_aspects_improve_empty', label: 'Pesan Kosong Perlu Ditingkatkan', group: 'pdf', defaultValue: 'Semua aspek telah tercantum di poin terkuat.', multiline: true, maxLength: 160 },
+  { key: 'pdf_peer_msg_empty', label: 'Pesan Kosong Pesan Rekan', group: 'pdf', defaultValue: 'Belum ada pesan rekan pada periode ini.', multiline: true, maxLength: 160 },
+  { key: 'pdf_attach_scope_personal', label: 'Label Lampiran: Pribadi', group: 'pdf', defaultValue: 'Pribadi', maxLength: 30 },
+  { key: 'pdf_attach_scope_dept', label: 'Label Lampiran: Departemen', group: 'pdf', defaultValue: 'Departemen', maxLength: 30 },
+  { key: 'pdf_attach_scope_general', label: 'Label Lampiran: Umum', group: 'pdf', defaultValue: 'Umum', maxLength: 30 },
 ];
 
 export const DEFAULT_COPY_MAP: Record<string, string> = COPY_FIELDS.reduce<Record<string, string>>(

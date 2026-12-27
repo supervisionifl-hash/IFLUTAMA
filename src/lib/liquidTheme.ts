@@ -34,14 +34,14 @@ export const LIQUID_THEMES: Record<LiquidThemeKey, LiquidThemeMeta> = {
     label: 'Malam Biru',
     description: 'Hitam kebiruan dengan pendaran biru elektrik & cyan.',
     isDark: true,
-    swatch: 'linear-gradient(135deg, #04070F 0%, #0E2B6B 48%, #0EA5E9 82%, #7C3AED 100%)',
+    swatch: 'linear-gradient(135deg, #04070F 0%, #0E2B6B 48%, #0284C7 80%, #06B6D4 100%)',
   },
   aurora: {
     key: 'aurora',
     label: 'Aurora',
-    description: 'Pita cahaya cyan, ungu, dan merah muda yang lembut.',
+    description: 'Pita cahaya aurora biru dan cyan yang lembut.',
     isDark: true,
-    swatch: 'linear-gradient(135deg, #040610 0%, #06B6D4 35%, #7C3AED 68%, #EC4899 100%)',
+    swatch: 'linear-gradient(135deg, #030914 0%, #0369A1 36%, #06B6D4 72%, #22D3EE 100%)',
   },
   crystal_black: {
     key: 'crystal_black',
@@ -53,9 +53,9 @@ export const LIQUID_THEMES: Record<LiquidThemeKey, LiquidThemeMeta> = {
   light: {
     key: 'light',
     label: 'Terang',
-    description: 'Kaca buram putih es dengan pita cahaya biru pastel.',
+    description: 'Kaca buram putih es dengan pita cahaya biru dan cyan pastel.',
     isDark: false,
-    swatch: 'linear-gradient(135deg, #F8FAFC 0%, #DBEAFE 42%, #E0E7FF 72%, #FCE7F3 100%)',
+    swatch: 'linear-gradient(135deg, #F8FAFC 0%, #DBEAFE 44%, #CFFAFE 78%, #BAE6FD 100%)',
   },
 };
 

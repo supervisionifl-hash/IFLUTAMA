@@ -163,7 +163,7 @@ export function MemberDashboardView({
           <div className="rounded-[20px] bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] p-4 text-[15px] flex items-start gap-3">
             <Clock className="w-5 h-5 shrink-0 mt-0.5" />
             <p>
-              <strong>Sudah ditutup.</strong>{' '}
+              <strong>{t('peer_closed_title')}</strong>{' '}
               {!period.isOpen
                 ? 'Periode penilaian sedang ditutup oleh Supervision & Recruitment (HRD).'
                 : `Tenggat pengisian (${formatDeadlineId(period.deadline)} pukul 23.59 WIB) telah berakhir.`}{' '}
@@ -189,7 +189,7 @@ export function MemberDashboardView({
               </div>
               <div className="min-w-0">
                 <h2 className="text-[17px] font-bold text-[#0F2544]">
-                  Tentang Instrumen Penilaian
+                  {t('peer_instrument_title')}
                 </h2>
                 <p className="text-[13px] text-[#52637A]">
                   {instrumentOpen ? 'Ketuk untuk meringkas' : 'Ketuk untuk membuka sumber indikator & referensi CATME-B'}
@@ -225,8 +225,8 @@ export function MemberDashboardView({
                   <table className="w-full text-left border-collapse text-[15px]">
                     <thead>
                       <tr className="bg-[#0F2544]/85 text-white text-[14px] font-semibold">
-                        <th className="py-3 px-4 w-48">Nomor Pertanyaan</th>
-                        <th className="py-3 px-4">Sumber Indikator</th>
+                        <th className="py-3 px-4 w-48">{t('peer_table_col_num')}</th>
+                        <th className="py-3 px-4">{t('peer_table_col_source')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#0F2544]/10">
@@ -243,7 +243,7 @@ export function MemberDashboardView({
                 </div>
 
                 <div className="space-y-2">
-                  <h3 className="text-[14px] font-bold text-[#0F2544]">Catatan Penyusunan:</h3>
+                  <h3 className="text-[14px] font-bold text-[#0F2544]">{t('peer_notes_heading')}</h3>
                   <ul className="list-disc pl-5 space-y-1.5 text-[14px] text-[#334E68] leading-relaxed">
                     {CATME_NOTES.map((note) => (
                       <li key={note}>{note}</li>
@@ -252,7 +252,7 @@ export function MemberDashboardView({
                 </div>
 
                 <div className="pt-4 border-t border-[#0F2544]/[0.07] text-[13px] text-[#52637A] leading-relaxed">
-                  <p className="font-semibold text-[#334E68] mb-1">Referensi:</p>
+                  <p className="font-semibold text-[#334E68] mb-1">{t('peer_ref_heading')}</p>
                   <p>
                     {CATME_REFERENCE}{' '}
                     <a
@@ -287,7 +287,7 @@ export function MemberDashboardView({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama teman..."
+                  placeholder={t('peer_search_placeholder')}
                   className="ios-input sm:w-56 pl-11"
                 />
               </div>
@@ -330,14 +330,14 @@ export function MemberDashboardView({
           {/* Peer List Cards */}
           {totalCount === 0 ? (
             <div className="ios-card p-8 text-center">
-              <p className="text-[17px] font-bold text-[#0F2544]">Belum ada teman yang perlu dinilai.</p>
+              <p className="text-[17px] font-bold text-[#0F2544]">{t('peer_empty_title')}</p>
               <p className="mt-1.5 text-[15px] text-[#52637A]">
-                Kalau ini tidak sesuai, hubungi tim Supervision &amp; Recruitment (HRD) ya.
+                {t('peer_empty_desc')}
               </p>
             </div>
           ) : filteredAssignments.length === 0 ? (
             <div className="ios-card p-8 text-center">
-              <p className="text-[17px] font-bold text-[#0F2544]">Nama tidak ditemukan.</p>
+              <p className="text-[17px] font-bold text-[#0F2544]">{t('peer_search_empty')}</p>
               <button
                 type="button"
                 onClick={() => {

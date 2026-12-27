@@ -361,7 +361,7 @@ export function AdminEmailTemplateEditor({
                       >
                         <LayoutThumbnail style={opt.key} />
                         <p className="mt-2 text-xs font-bold text-[#0F2544]">{opt.label}</p>
-                        <p className="text-[11px] text-[#64748B] leading-snug mt-0.5">
+                        <p className="text-xs text-[#64748B] leading-snug mt-0.5">
                           {opt.description}
                         </p>
                       </button>
@@ -392,7 +392,7 @@ export function AdminEmailTemplateEditor({
                           className="block h-7 w-full rounded-lg"
                           style={{ background: preset.swatch }}
                         />
-                        <span className="mt-1 block text-[10px] font-semibold text-[#334E68] truncate">
+                        <span className="mt-1 block text-xs font-semibold text-[#334E68] truncate">
                           {preset.label.split(' ')[0]}
                         </span>
                       </button>
@@ -423,7 +423,7 @@ export function AdminEmailTemplateEditor({
                           className="block h-6 w-full rounded-lg"
                           style={{ backgroundColor: acc.main }}
                         />
-                        <span className="mt-1 block text-[10px] font-semibold text-[#334E68] truncate">
+                        <span className="mt-1 block text-xs font-semibold text-[#334E68] truncate">
                           {acc.label.replace(' IFL', '')}
                         </span>
                       </button>
@@ -514,7 +514,7 @@ export function AdminEmailTemplateEditor({
                 <p className="text-xs font-bold text-[#0F2544]">Header &amp; Footer (berlaku untuk semua email)</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                       Lencana
                     </label>
                     <input
@@ -526,7 +526,7 @@ export function AdminEmailTemplateEditor({
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                       Judul Portal
                     </label>
                     <input
@@ -540,7 +540,7 @@ export function AdminEmailTemplateEditor({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                       Label Kanan Header
                     </label>
                     <input
@@ -552,7 +552,7 @@ export function AdminEmailTemplateEditor({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                       Baris Bawah Hero
                     </label>
                     <input
@@ -565,7 +565,7 @@ export function AdminEmailTemplateEditor({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                  <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                     Salam Penutup Footer
                   </label>
                   <input
@@ -577,7 +577,7 @@ export function AdminEmailTemplateEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#4A607A] mb-1">
+                  <label className="block text-xs font-semibold text-[#4A607A] mb-1">
                     Catatan Footer (Enter untuk baris baru)
                   </label>
                   <textarea
@@ -593,13 +593,13 @@ export function AdminEmailTemplateEditor({
           ) : (
             <div className="space-y-3.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 sm:p-5">
               <div className="flex items-start justify-between gap-2">
-                <p className="text-[11px] text-[#4A607A] leading-relaxed">
+                <p className="text-xs text-[#4A607A] leading-relaxed">
                   Gunakan <span className="font-mono font-semibold">**tebal**</span> untuk menebalkan kata. Klik variabel di bawah untuk menyisipkan ke kolom yang sedang dipilih.
                 </p>
                 <button
                   type="button"
                   onClick={handleResetActiveCopy}
-                  className="text-[11px] font-semibold text-[#0D9488] hover:underline whitespace-nowrap cursor-pointer shrink-0"
+                  className="text-xs font-semibold text-[#0D9488] hover:underline whitespace-nowrap cursor-pointer shrink-0"
                 >
                   Reset teks ini
                 </button>
@@ -612,7 +612,7 @@ export function AdminEmailTemplateEditor({
                     type="button"
                     onClick={() => handleInsertPlaceholder(ph.token)}
                     title={`Sisipkan ${ph.label}`}
-                    className="px-2 py-1 rounded-lg bg-white border border-[#CBD5E1] hover:border-[#0D9488] hover:text-[#0B6B63] text-[11px] font-mono text-[#0F2544] cursor-pointer transition-colors"
+                    className="px-2 py-1 rounded-lg bg-white border border-[#CBD5E1] hover:border-[#0D9488] hover:text-[#0B6B63] text-xs font-mono text-[#0F2544] cursor-pointer transition-colors"
                   >
                     {ph.token}
                   </button>
@@ -621,7 +621,7 @@ export function AdminEmailTemplateEditor({
 
               <div className="space-y-2.5 pt-1">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                  <label className="block text-xs font-semibold text-[#334E68] mb-1">
                     Subjek Email
                   </label>
                   <input
@@ -636,7 +636,7 @@ export function AdminEmailTemplateEditor({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Label Atas Hero
                     </label>
                     <input
@@ -650,7 +650,7 @@ export function AdminEmailTemplateEditor({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Judul Besar Hero
                     </label>
                     <input
@@ -665,7 +665,7 @@ export function AdminEmailTemplateEditor({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                  <label className="block text-xs font-semibold text-[#334E68] mb-1">
                     Subjudul Hero
                   </label>
                   <input
@@ -679,7 +679,7 @@ export function AdminEmailTemplateEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                  <label className="block text-xs font-semibold text-[#334E68] mb-1">
                     Sapaan Pembuka
                   </label>
                   <input
@@ -693,7 +693,7 @@ export function AdminEmailTemplateEditor({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                  <label className="block text-xs font-semibold text-[#334E68] mb-1">
                     Isi Pesan Utama
                   </label>
                   <textarea
@@ -708,7 +708,7 @@ export function AdminEmailTemplateEditor({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Label Kotak Kode
                     </label>
                     <input
@@ -722,7 +722,7 @@ export function AdminEmailTemplateEditor({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Label Tombol Salin
                     </label>
                     <input
@@ -737,7 +737,7 @@ export function AdminEmailTemplateEditor({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                  <label className="block text-xs font-semibold text-[#334E68] mb-1">
                     Catatan Di Bawah Kode
                   </label>
                   <input
@@ -752,7 +752,7 @@ export function AdminEmailTemplateEditor({
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Label Tombol Utama (CTA)
                     </label>
                     <input
@@ -766,7 +766,7 @@ export function AdminEmailTemplateEditor({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-[#334E68] mb-1">
+                    <label className="block text-xs font-semibold text-[#334E68] mb-1">
                       Teks Tautan Cadangan
                     </label>
                     <input
@@ -793,7 +793,7 @@ export function AdminEmailTemplateEditor({
               <button
                 type="button"
                 onClick={() => setPreviewMode('desktop')}
-                className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
                   previewMode === 'desktop' ? 'bg-white text-[#0F2544] shadow-sm' : 'text-[#64748B]'
                 }`}
               >
@@ -803,7 +803,7 @@ export function AdminEmailTemplateEditor({
               <button
                 type="button"
                 onClick={() => setPreviewMode('mobile')}
-                className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                className={`min-h-[30px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 cursor-pointer ${
                   previewMode === 'mobile' ? 'bg-white text-[#0F2544] shadow-sm' : 'text-[#64748B]'
                 }`}
               >
@@ -814,7 +814,7 @@ export function AdminEmailTemplateEditor({
           </div>
 
           <div className="rounded-2xl border border-[#DCE3EC] bg-[#E8EEF5] p-3 space-y-2">
-            <div className="rounded-lg bg-white px-3 py-2 border border-[#DCE3EC] text-[11px] text-[#334E68] truncate">
+            <div className="rounded-lg bg-white px-3 py-2 border border-[#DCE3EC] text-xs text-[#334E68] truncate">
               <strong className="text-[#0F2544]">Subjek:</strong> {preview.subject}
             </div>
             <div className="flex justify-center">
@@ -829,7 +829,7 @@ export function AdminEmailTemplateEditor({
             </div>
           </div>
           {isDirty && (
-            <p className="text-[11px] font-medium text-[#B45309]">
+            <p className="text-xs font-medium text-[#B45309]">
               Ada perubahan yang belum disimpan. Klik <strong>Simpan Template</strong> sebelum mengirim email.
             </p>
           )}

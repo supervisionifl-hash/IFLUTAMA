@@ -164,7 +164,7 @@ export function MemberRatersView({
                 <p className="text-[13px] text-white/80">{t('raters_done_heading')}</p>
                 <p className="text-[36px] font-bold leading-none tabular-nums mt-1">
                   <AnimatedNumber value={doneCount} decimals={0} />
-                  <span className="text-[22px] text-white/75 font-semibold"> / {total}</span>
+                  <span className="text-[22px] text-white/90 font-semibold"> / {total}</span>
                 </p>
               </div>
             )}
@@ -181,10 +181,10 @@ export function MemberRatersView({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[14px] font-medium text-white/90">
                   {total === 0
-                    ? 'Belum ada daftar penilai yang ditugaskan untukmu.'
+                    ? t('raters_empty_all')
                     : `${doneCount} dari ${total} sudah menilaimu`}
                   {updatedLabel ? (
-                    <span className="text-white/75 font-normal">
+                    <span className="text-white/90 font-normal">
                       {' '}· Diperbarui {updatedLabel} (tersimpan 5 menit)
                     </span>
                   ) : null}
@@ -209,7 +209,7 @@ export function MemberRatersView({
               <EyeOff className="w-7 h-7" />
             </div>
             <h2 className="text-[20px] font-bold text-[#0F2544]">
-              Fitur Penilaiku sedang dinonaktifkan Supervision &amp; Recruitment (HRD)
+              {t('raters_disabled_title')}
             </h2>
             <p className="text-[16px] text-[#1E3454] max-w-lg mx-auto leading-relaxed">
               Supervision &amp; Recruitment (HRD) sedang menyembunyikan daftar penilai untuk periode ini. Menu ini tetap

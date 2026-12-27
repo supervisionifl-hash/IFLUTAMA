@@ -153,15 +153,6 @@ export function MemberProfileView({
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('peer')}
-            className="ios-btn ios-btn-primary w-full md:w-auto shrink-0"
-          >
-            <span>{allPeerDone ? t('home_peer_btn_done') : t('home_peer_btn_start')}</span>
-            <ArrowRight className="w-5 h-5" />
-          </button>
         </section>
 
         {/* Priority 1: What to do now (Nilai Teman + "X orang belum menilaimu") */}
@@ -301,18 +292,18 @@ export function MemberProfileView({
               <CalendarClock className="w-6 h-6" />
             </div>
             <div className="space-y-1 min-w-0">
-              <p className="text-[14px] font-semibold text-[#334E68]">Status Periode</p>
+              <p className="text-[14px] font-semibold text-[#334E68]">{t('home_status_period_label')}</p>
               <p className="text-[18px] font-bold text-[#0F2544]">{period.name}</p>
               <p className="text-[16px] text-[#334E68]">
-                {isPeriodClosedNow(period) ? 'Sudah ditutup.' : 'Penilaian sedang dibuka.'}{' '}
+                {isPeriodClosedNow(period) ? t('home_period_closed_text') : t('home_period_open_text')}{' '}
                 {period.deadline ? `Tenggat: ${formatDeadlineId(period.deadline)}.` : ''}
               </p>
               <p className="text-[14px] font-semibold text-[#0B6B63] pt-1">
                 {raportPublished === null
                   ? 'Memeriksa status raport...'
                   : raportPublished
-                    ? 'Raport sudah terbit dan siap diunduh di Profil Saya.'
-                    : 'Raport belum terbit — menunggu Supervision & Recruitment (HRD).'}
+                    ? t('home_raport_ready_status')
+                    : t('home_raport_wait_status')}
               </p>
             </div>
           </div>

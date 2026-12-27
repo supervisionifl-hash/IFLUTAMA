@@ -3,13 +3,13 @@ import { useAppearance } from '../lib/AppearanceContext';
 import { MESH_PRESETS } from '../lib/appearanceTypes';
 import { useLiquidTheme } from '../lib/LiquidThemeContext';
 
-/** Fixed full-viewport backdrop: preserves Classic mesh/photo backdrop untouched, or renders CSS-only cinematic Liquid Glass light bands */
+/** Fixed full-viewport backdrop: supports admin-uploaded photos with identical transform/filter controls in both Classic and Liquid Glass modes */
 export function AppBackground() {
   const { config, photos, activeSlot, effectiveAnimations, effectiveReduceGlass } = useAppearance();
-  const { isLiquid, prefs } = useLiquidTheme();
+  const { isLiquid, isLiquidDark, prefs } = useLiquidTheme();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // Smooth rAF-throttled spotlight following cursor or touch (Classic mode only or non-eco Liquid mode)
+  // Smooth rAF-throttled spotlight following cursor or touch (disabled in Liquid eco mode)
   useEffect(() => {
     if (isLiquid && prefs.ecoMode) return;
     if (!effectiveAnimations || effectiveReduceGlass) return;
@@ -38,22 +38,6 @@ export function AppBackground() {
     };
   }, [effectiveAnimations, effectiveReduceGlass, isLiquid, prefs.ecoMode]);
 
-  if (isLiquid) {
-    return (
-      <div
-        ref={rootRef}
-        aria-hidden="true"
-        className={`app-bg-layer lq-backdrop ${prefs.ecoMode ? 'lq-backdrop-eco' : ''}`}
-      >
-        <div className="lq-band lq-band-blue" />
-        <div className="lq-band lq-band-cyan" />
-        <div className="lq-band lq-band-purple" />
-        <div className="lq-band lq-band-pink" />
-        <div className="lq-vignette" />
-      </div>
-    );
-  }
-
   const photo = photos[activeSlot];
   const preset = MESH_PRESETS[config.preset] ?? MESH_PRESETS.teal;
   const transform = config.transforms[activeSlot] ?? photo?.transform ?? {
@@ -62,6 +46,65 @@ export function AppBackground() {
     zoom: 1,
     rotate: 0,
   };
+
+  if (isLiquid) {
+    // Adaptive contrast overlay so text stays readable over uploaded photos on both dark and light Liquid themes
+    const darkBaseAlpha = photo
+      ? photo.luminance > 180
+        ? 0.56
+        : photo.luminance > 110
+          ? 0.44
+          : 0.34
+      : 0;
+    const darkScrimAlpha = Math.min(0.86, darkBaseAlpha + (config.overlayDarkness / 100) * 0.65);
+
+    const lightBaseAlpha = photo
+      ? photo.luminance < 90
+        ? 0.66
+        : photo.luminance < 160
+          ? 0.54
+          : 0.42
+      : 0;
+    const lightScrimAlpha = Math.min(0.82, lightBaseAlpha + (config.overlayDarkness / 100) * 0.38);
+
+    return (
+      <div
+        ref={rootRef}
+        aria-hidden="true"
+        className={`app-bg-layer lq-backdrop ${prefs.ecoMode ? 'lq-backdrop-eco' : ''}`}
+      >
+        {photo?.dataUrl ? (
+          <>
+            <img
+              src={photo.dataUrl}
+              alt=""
+              className="absolute inset-0 w-full h-full object-cover select-none will-change-transform"
+              style={{
+                transform: `translate3d(${transform.x * 0.4}%, ${transform.y * 0.4}%, 0) scale(${Math.max(1.06, transform.zoom * 1.06)}) rotate(${transform.rotate}deg)`,
+                filter: `blur(${config.photoBlur}px) brightness(${config.brightness}%) saturate(${config.saturation}%)`,
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                backgroundColor: isLiquidDark
+                  ? `rgba(3, 6, 12, ${darkScrimAlpha.toFixed(2)})`
+                  : `rgba(235, 241, 248, ${lightScrimAlpha.toFixed(2)})`,
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <div className="lq-band lq-band-blue" />
+            <div className="lq-band lq-band-cyan" />
+            <div className="lq-band lq-band-sky" />
+            <div className="lq-band lq-band-aurora" />
+          </>
+        )}
+        <div className="lq-vignette" />
+      </div>
+    );
+  }
 
   // Auto-adapt contrast overlay based on uploaded photo luminance
   const autoScrim = photo
