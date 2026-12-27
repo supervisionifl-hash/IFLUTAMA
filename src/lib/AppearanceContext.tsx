@@ -9,10 +9,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  loadAppearanceConfigWithCache,
+  loadAppearanceConfigWithVersion,
   loadBackgroundPhotoForSlot,
   normalizeAppearanceConfig,
-  readCachedAppearanceConfig,
+  readCachedAppearanceEntry,
   readDeviceAppearancePrefs,
   saveDeviceAppearancePrefs,
 } from './appearanceService';
@@ -29,6 +29,8 @@ import {
 
 interface AppearanceContextValue {
   config: AppearanceConfig;
+  appearanceVersion: string;
+  isPreviewActive: boolean;
   photos: Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>;
   devicePrefs: DeviceAppearancePrefs;
   activeSlot: BackgroundSlot;
@@ -41,7 +43,8 @@ interface AppearanceContextValue {
   ) => void;
   setSavedAppearance: (
     nextConfig: AppearanceConfig,
-    nextPhotos: Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>
+    nextPhotos: Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>,
+    nextVersion?: string
   ) => void;
   updateDevicePrefs: (patch: Partial<DeviceAppearancePrefs>) => void;
   ensureSlotsLoaded: (slots: BackgroundSlot[], force?: boolean) => Promise<void>;
@@ -54,6 +57,8 @@ interface AppearanceContextValue {
 
 const AppearanceContext = createContext<AppearanceContextValue>({
   config: DEFAULT_APPEARANCE_CONFIG,
+  appearanceVersion: 'default',
+  isPreviewActive: false,
   photos: {},
   devicePrefs: DEFAULT_DEVICE_PREFS,
   activeSlot: 'member',
@@ -105,8 +110,12 @@ function applyCssTokens(
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
+  const initialEntry = useMemo(() => readCachedAppearanceEntry(), []);
   const [savedConfig, setSavedConfig] = useState<AppearanceConfig>(
-    () => readCachedAppearanceConfig() ?? normalizeAppearanceConfig(null)
+    () => initialEntry?.config ?? normalizeAppearanceConfig(null)
+  );
+  const [appearanceVersion, setAppearanceVersion] = useState<string>(
+    () => initialEntry?.version ?? 'default'
   );
   const [savedPhotos, setSavedPhotos] = useState<
     Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>
@@ -119,12 +128,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     readDeviceAppearancePrefs()
   );
   const [activeSlot, setActiveSlot] = useState<BackgroundSlot>('login');
-  const [loaded, setLoaded] = useState(() => readCachedAppearanceConfig() !== null);
+  const [loaded, setLoaded] = useState(() => initialEntry !== null);
 
   // Track slots already resolved during this session so we never re-fetch on slot switch
   const resolvedSlotsRef = useRef<Set<BackgroundSlot>>(new Set());
   const savedConfigRef = useRef(savedConfig);
   savedConfigRef.current = savedConfig;
+  const lastRemoteCheckRef = useRef(0);
 
   const ensureSlotsLoaded = useCallback(async (slots: BackgroundSlot[], force = false) => {
     const targets = force
@@ -156,12 +166,14 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Boot: load ONLY config (versioned) + activeSlot photo lazily (NEVER preload PDF or other pages)
+  // Boot: load config (checking fresh remote version) + activeSlot photo lazily
   const refreshAppearance = useCallback(
     async (force = false) => {
-      const nextCfg = await loadAppearanceConfigWithCache(force);
-      savedConfigRef.current = nextCfg;
-      setSavedConfig(nextCfg);
+      lastRemoteCheckRef.current = Date.now();
+      const entry = await loadAppearanceConfigWithVersion(force);
+      savedConfigRef.current = entry.config;
+      setSavedConfig(entry.config);
+      setAppearanceVersion(entry.version);
       setLoaded(true);
       await ensureSlotsLoaded([activeSlot], force);
     },
@@ -170,14 +182,37 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    loadAppearanceConfigWithCache(false).then((nextCfg) => {
+    lastRemoteCheckRef.current = Date.now();
+    // Force version check on app open / reload so members immediately get admin updates
+    loadAppearanceConfigWithVersion(true).then((entry) => {
       if (!active) return;
-      savedConfigRef.current = nextCfg;
-      setSavedConfig(nextCfg);
+      savedConfigRef.current = entry.config;
+      setSavedConfig(entry.config);
+      setAppearanceVersion(entry.version);
       setLoaded(true);
     });
     return () => {
       active = false;
+    };
+  }, []);
+
+  // Re-check global appearance when member returns to the app (tab focus / visible), throttled >= 5s
+  useEffect(() => {
+    const syncOnReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastRemoteCheckRef.current < 5000) return;
+      lastRemoteCheckRef.current = Date.now();
+      loadAppearanceConfigWithVersion(true).then((entry) => {
+        savedConfigRef.current = entry.config;
+        setSavedConfig(entry.config);
+        setAppearanceVersion(entry.version);
+      });
+    };
+    window.addEventListener('focus', syncOnReturn);
+    document.addEventListener('visibilitychange', syncOnReturn);
+    return () => {
+      window.removeEventListener('focus', syncOnReturn);
+      document.removeEventListener('visibilitychange', syncOnReturn);
     };
   }, []);
 
@@ -214,11 +249,15 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const setSavedAppearance = useCallback(
     (
       nextConfig: AppearanceConfig,
-      nextPhotos: Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>
+      nextPhotos: Partial<Record<BackgroundSlot, BackgroundPhotoDoc>>,
+      nextVersion?: string
     ) => {
       const normalized = normalizeAppearanceConfig(nextConfig);
       savedConfigRef.current = normalized;
       setSavedConfig(normalized);
+      if (nextVersion) {
+        setAppearanceVersion(nextVersion);
+      }
       setSavedPhotos(nextPhotos);
       resolvedSlotsRef.current = new Set(['login', 'member', 'admin', 'pdf_cover', 'pdf_page']);
       setPreviewDraft(null);
@@ -226,9 +265,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const isPreviewActive = previewDraft !== null;
+
   const value = useMemo<AppearanceContextValue>(
     () => ({
       config: effectiveConfig,
+      appearanceVersion,
+      isPreviewActive,
       photos: effectivePhotos,
       devicePrefs,
       activeSlot,
@@ -245,6 +288,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     }),
     [
       effectiveConfig,
+      appearanceVersion,
+      isPreviewActive,
       effectivePhotos,
       devicePrefs,
       activeSlot,

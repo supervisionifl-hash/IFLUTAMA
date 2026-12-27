@@ -15,7 +15,6 @@ import { useCopy } from '../lib/CopyContext';
 import { useLiquidTheme } from '../lib/LiquidThemeContext';
 import { useAutoHideSidebar } from '../lib/useAutoHideSidebar';
 import { BrandLogo } from './BrandLogo';
-import { LiquidSummaryPanel } from './LiquidSummaryPanel';
 import { FloatingBottomTabBar, SegmentedGlassTabs, type SlidingTabItem } from './SlidingTabBar';
 
 export type MemberNavKey = 'home' | 'peer' | 'raters' | 'profile' | 'rankings';
@@ -207,11 +206,7 @@ export function MemberPortalHeader({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="sticky top-0 z-30 glass-header safe-top-pad">
-          <div
-            className={`w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 transition-all duration-300 ${
-              sidebar.isPinned ? 'max-w-5xl' : 'max-w-7xl'
-            }`}
-          >
+          <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 transition-all duration-300">
             <div className="flex items-center gap-3 min-w-0">
               {!sidebar.isPinned && (
                 <button
@@ -267,24 +262,6 @@ export function MemberPortalHeader({
 
         {children}
       </div>
-
-      {/* Desktop Right Summary Panel (Liquid Glass only — Klasik stays untouched) */}
-      {isLiquid && (
-        <LiquidSummaryPanel
-          kicker="Portal Anggota"
-          title={memberName}
-          subtitle={activeLabel}
-          stats={[
-            { label: 'Nilai Teman', value: peerBadge || '—' },
-            { label: 'Penilaiku', value: ratersBadge || '—' },
-            {
-              label: 'Raport',
-              value: raportReady ? 'Tersedia' : 'Proses',
-              accent: Boolean(raportReady),
-            },
-          ]}
-        />
-      )}
 
       {/* Mobile Floating Bottom Tab Bar (unchanged) */}
       <FloatingBottomTabBar

@@ -1,19 +1,44 @@
 import { Check, Layers, Monitor, RotateCcw, Sparkles, Type, Zap } from 'lucide-react';
 import {
+  DEFAULT_LIQUID_PREFS,
   LIQUID_FONT_ORDER,
   LIQUID_FONTS,
   LIQUID_THEME_ORDER,
   LIQUID_THEMES,
+  type LiquidThemePrefs,
 } from '../lib/liquidTheme';
 import { useLiquidTheme } from '../lib/LiquidThemeContext';
 
+interface LiquidStyleSwitcherProps {
+  /** Controlled draft value (used inside AdminAppearanceTab so changes persist only when admin clicks Simpan). */
+  value?: LiquidThemePrefs;
+  onChange?: (patch: Partial<LiquidThemePrefs>) => void;
+  onReset?: () => void;
+  /** Optional hint explaining global save behavior in Admin panel. */
+  isAdminDraft?: boolean;
+}
+
 /**
- * Kontrol instan untuk membandingkan tampilan "Klasik" dan tampilan baru "Liquid Glass"
+ * Kontrol untuk berpindah antara tampilan "Klasik" dan tampilan baru "Liquid Glass"
  * (tema, font woff2 Latin, kekuatan kaca, serta mode hemat tanpa blur).
- * Tersimpan lokal di perangkat tanpa mengubah Firestore, logika nilai, atau font PDF.
+ * Di Pengaturan Admin, perubahan masuk ke draf dan tersimpan ke Firestore (appearance/config)
+ * saat admin menekan tombol "Simpan".
  */
-export function LiquidStyleSwitcher() {
-  const { prefs, isLiquid, updatePrefs, resetLiquidPrefs } = useLiquidTheme();
+export function LiquidStyleSwitcher({
+  value,
+  onChange,
+  onReset,
+  isAdminDraft = false,
+}: LiquidStyleSwitcherProps) {
+  const ctx = useLiquidTheme();
+  const prefs = value ?? ctx.prefs;
+  const isLiquid = prefs.uiStyle === 'liquid';
+  const handlePatch = onChange ?? ctx.updatePrefs;
+  const handleReset =
+    onReset ??
+    (() => {
+      handlePatch({ ...DEFAULT_LIQUID_PREFS, uiStyle: 'liquid' });
+    });
 
   const blurPx = prefs.ecoMode ? 0 : Math.round((prefs.glassStrength / 100) * 24);
   const satPct = prefs.ecoMode ? 100 : Math.round(100 + (prefs.glassStrength / 100) * 80);
@@ -22,7 +47,7 @@ export function LiquidStyleSwitcher() {
     <section className="ios-card p-5 sm:p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[#0B6B63]">
+          <div className="flex items-center gap-2 lq-accent-text text-[#0B6B63]">
             <Sparkles className="w-4 h-4" />
             <span className="text-[13px] font-semibold">Mode Tampilan Antarmuka</span>
           </div>
@@ -30,13 +55,15 @@ export function LiquidStyleSwitcher() {
             Klasik vs Liquid Glass (Baru)
           </h3>
           <p className="text-[14px] text-[#334E68] leading-relaxed max-w-2xl">
-            Berpindah langsung tanpa mengubah data Firestore, perhitungan nilai, login kode akses, maupun font PDF raport. Pilihan disimpan di perangkat ini agar kedua tampilan mudah dibandingkan.
+            {isAdminDraft
+              ? 'Pilih gaya tampilan untuk seluruh anggota. Perubahan langsung terlihat sebagai pratinjau, dan baru berlaku global setelah kamu klik "Simpan". Font PDF raport dan perhitungan nilai tidak berubah.'
+              : 'Berpindah langsung tanpa mengubah data Firestore, perhitungan nilai, login kode akses, maupun font PDF raport.'}
           </p>
         </div>
 
         {/* Direct 1-click switcher */}
         <div
-          className="inline-grid grid-cols-2 p-1 rounded-full border border-[#0F2544]/12 bg-white/60 shrink-0 self-start"
+          className="inline-grid grid-cols-2 p-1 rounded-full lq-control-track border border-[#0F2544]/15 bg-white/75 shrink-0 self-start"
           role="tablist"
           aria-label="Pilih gaya tampilan"
         >
@@ -44,11 +71,11 @@ export function LiquidStyleSwitcher() {
             type="button"
             role="tab"
             aria-selected={!isLiquid}
-            onClick={() => updatePrefs({ uiStyle: 'classic' })}
+            onClick={() => handlePatch({ uiStyle: 'classic' })}
             className={`min-h-[42px] px-4 rounded-full text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer press-scale transition-all ${
               !isLiquid
-                ? 'bg-[#0F2544] text-white shadow-sm lq-nav-active'
-                : 'text-[#334E68] hover:text-[#0F2544]'
+                ? 'bg-[#0F2544] text-white shadow-sm lq-option-active'
+                : 'text-[#334E68] hover:text-[#0F2544] lq-option-idle'
             }`}
           >
             <Monitor className="w-4 h-4" />
@@ -58,11 +85,11 @@ export function LiquidStyleSwitcher() {
             type="button"
             role="tab"
             aria-selected={isLiquid}
-            onClick={() => updatePrefs({ uiStyle: 'liquid' })}
+            onClick={() => handlePatch({ uiStyle: 'liquid' })}
             className={`min-h-[42px] px-4 rounded-full text-[14px] font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer press-scale transition-all ${
               isLiquid
-                ? 'bg-[#0F2544] text-white shadow-sm lq-nav-active'
-                : 'text-[#334E68] hover:text-[#0F2544]'
+                ? 'bg-[#0F2544] text-white shadow-sm lq-option-active'
+                : 'text-[#334E68] hover:text-[#0F2544] lq-option-idle'
             }`}
           >
             <Sparkles className="w-4 h-4" />
@@ -73,7 +100,7 @@ export function LiquidStyleSwitcher() {
 
       {/* Detailed Liquid Glass controls */}
       {isLiquid && (
-        <div className="pt-5 border-t border-[#0F2544]/10 space-y-6">
+        <div className="pt-5 border-t border-[#0F2544]/12 space-y-6">
           {/* 4 Theme presets */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -83,8 +110,8 @@ export function LiquidStyleSwitcher() {
               </p>
               <button
                 type="button"
-                onClick={resetLiquidPrefs}
-                className="min-h-[34px] px-3 rounded-full text-[13px] font-semibold text-[#334E68] hover:text-[#0F2544] inline-flex items-center gap-1.5 cursor-pointer"
+                onClick={handleReset}
+                className="min-h-[34px] px-3 rounded-full text-[13px] font-semibold text-[#334E68] hover:text-[#0F2544] lq-option-idle inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Bawaan</span>
@@ -98,11 +125,12 @@ export function LiquidStyleSwitcher() {
                   <button
                     key={key}
                     type="button"
-                    onClick={() => updatePrefs({ theme: key })}
+                    aria-pressed={selected}
+                    onClick={() => handlePatch({ theme: key })}
                     className={`p-3 rounded-[20px] border text-left transition-all cursor-pointer press-scale flex flex-col gap-2.5 ${
                       selected
-                        ? 'border-[#38BDF8] bg-white/80 lq-nav-active'
-                        : 'border-[#0F2544]/10 bg-white/45 hover:bg-white/65'
+                        ? 'border-[#38BDF8] bg-white/90 lq-choice-active'
+                        : 'border-[#0F2544]/12 bg-white/65 hover:bg-white/85 lq-choice-idle'
                     }`}
                   >
                     <div
@@ -141,11 +169,12 @@ export function LiquidStyleSwitcher() {
                   <button
                     key={fontKey}
                     type="button"
-                    onClick={() => updatePrefs({ font: fontKey })}
+                    aria-pressed={selected}
+                    onClick={() => handlePatch({ font: fontKey })}
                     className={`p-3.5 rounded-[18px] border text-left cursor-pointer press-scale transition-all ${
                       selected
-                        ? 'border-[#38BDF8] bg-white/80 lq-nav-active'
-                        : 'border-[#0F2544]/10 bg-white/45 hover:bg-white/65'
+                        ? 'border-[#38BDF8] bg-white/90 lq-choice-active'
+                        : 'border-[#0F2544]/12 bg-white/65 hover:bg-white/85 lq-choice-idle'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -155,7 +184,7 @@ export function LiquidStyleSwitcher() {
                       >
                         {meta.label}
                       </span>
-                      {selected && <Check className="w-4 h-4 text-[#0B6B63] shrink-0" />}
+                      {selected && <Check className="w-4 h-4 lq-accent-text text-[#0B6B63] shrink-0" />}
                     </div>
                     <p className="text-[12px] text-[#334E68] mt-1">{meta.sampleNote}</p>
                   </button>
@@ -166,12 +195,12 @@ export function LiquidStyleSwitcher() {
 
           {/* Glass Strength + Eco Mode */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            <div className="p-4 rounded-[20px] border border-[#0F2544]/10 bg-white/45 space-y-2.5">
-              <div className="flex items-center justify-between text-[14px]">
+            <div className="p-4 rounded-[20px] border border-[#0F2544]/12 bg-white/65 lq-choice-idle space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[14px]">
                 <label htmlFor="lq-glass-strength" className="font-semibold text-[#0F2544]">
                   Kekuatan Kaca
                 </label>
-                <span className="font-mono text-[13px] font-semibold text-[#0B6B63] tabular-nums">
+                <span className="font-mono text-[13px] font-semibold lq-accent-text text-[#0B6B63] tabular-nums">
                   {prefs.ecoMode ? 'Nonaktif (Mode Hemat)' : `${prefs.glassStrength}% · blur ${blurPx}px · sat ${satPct}%`}
                 </span>
               </div>
@@ -183,15 +212,15 @@ export function LiquidStyleSwitcher() {
                 step={5}
                 disabled={prefs.ecoMode}
                 value={prefs.glassStrength}
-                onChange={(e) => updatePrefs({ glassStrength: Number(e.target.value) })}
-                className="w-full accent-[#38BDF8] cursor-pointer disabled:opacity-45"
+                onChange={(e) => handlePatch({ glassStrength: Number(e.target.value) })}
+                className="w-full accent-[#0284C7] cursor-pointer disabled:opacity-45"
               />
               <p className="text-[12px] text-[#334E68]">
-                Bawaan 100% menerapkan blur 24px dan saturasi 180% hanya pada panel utama.
+                Bawaan 100% menerapkan blur 24px dan saturasi 180% hanya pada panel utama, dengan kepekatan minimal 80% di tema gelap agar teks tetap jelas.
               </p>
             </div>
 
-            <div className="p-4 rounded-[20px] border border-[#0F2544]/10 bg-white/45 flex items-center justify-between gap-4">
+            <div className="p-4 rounded-[20px] border border-[#0F2544]/12 bg-white/65 lq-choice-idle flex items-center justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-[14px] font-semibold text-[#0F2544] flex items-center gap-1.5">
                   <Zap className="w-4 h-4" />
@@ -207,7 +236,7 @@ export function LiquidStyleSwitcher() {
                 aria-checked={prefs.ecoMode}
                 aria-label="Aktifkan mode hemat tanpa blur"
                 data-checked={prefs.ecoMode ? 'true' : 'false'}
-                onClick={() => updatePrefs({ ecoMode: !prefs.ecoMode })}
+                onClick={() => handlePatch({ ecoMode: !prefs.ecoMode })}
                 className="ios-switch"
               >
                 <span className="ios-switch-thumb" />

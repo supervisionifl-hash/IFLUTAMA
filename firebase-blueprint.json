@@ -640,6 +640,46 @@
         "displayMode": { "type": "string", "enum": ["full", "top3"] },
         "showScores": { "type": "boolean" }
       }
+    },
+    "AppearanceConfig": {
+      "title": "AppearanceConfig",
+      "description": "Pengaturan tampilan global aplikasi termasuk mode Klasik/Liquid Glass, tema, font, kekuatan kaca, mode hemat, dan efek latar.",
+      "type": "object",
+      "properties": {
+        "preset": { "type": "string", "enum": ["teal", "navy", "blue", "purple", "peach", "dark"] },
+        "accent": { "type": "string", "enum": ["teal", "navy", "blue", "violet", "rose", "emerald"] },
+        "photoBlur": { "type": "number" },
+        "brightness": { "type": "number" },
+        "saturation": { "type": "number" },
+        "overlayDarkness": { "type": "number" },
+        "glassBlur": { "type": "number" },
+        "glassOpacity": { "type": "number" },
+        "cardRadius": { "type": "number" },
+        "pdfCardOpacity": { "type": "number" },
+        "animationsEnabled": { "type": "boolean" },
+        "transforms": { "type": "object" },
+        "uiStyle": { "type": "string", "enum": ["classic", "liquid"] },
+        "liquidTheme": { "type": "string", "enum": ["midnight_blue", "aurora", "crystal_black", "light"] },
+        "liquidFont": { "type": "string", "enum": ["inter_tight", "outfit", "manrope"] },
+        "liquidGlassStrength": { "type": "number" },
+        "liquidEcoMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "preset",
+        "accent",
+        "photoBlur",
+        "brightness",
+        "saturation",
+        "overlayDarkness",
+        "glassBlur",
+        "glassOpacity",
+        "cardRadius",
+        "pdfCardOpacity",
+        "animationsEnabled",
+        "transforms",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -650,6 +690,10 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Pengaturan aplikasi global (dokumen `app` menunjuk periode aktif; dokumen `versions` menyimpan penanda versi cache teks, logo, tampilan, dan foto latar)."
+    },
+    "/appearance/{docId}": {
+      "schema": { "$ref": "#/entities/AppearanceConfig" },
+      "description": "Dokumen `config` menyimpan pengaturan tampilan global Klasik & Liquid Glass serta foto latar (`bg_*`). Baca publik untuk ID valid, tulis khusus Admin."
     },
     "/site_copy/{docId}": {
       "schema": { "$ref": "#/entities/SiteCopy" },

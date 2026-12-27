@@ -1,3 +1,5 @@
+import type { LiquidFontKey, LiquidThemeKey, UiStyle } from './liquidTheme';
+
 export type BackgroundSlot = 'login' | 'member' | 'admin' | 'pdf_cover' | 'pdf_page';
 
 export type PresetKey = 'teal' | 'navy' | 'blue' | 'purple' | 'peach' | 'dark';
@@ -34,6 +36,11 @@ export interface AppearanceConfig {
   pdfCardOpacity: number; // 45 - 96 %
   animationsEnabled: boolean;
   transforms: Record<BackgroundSlot, PhotoTransform>;
+  uiStyle: UiStyle;
+  liquidTheme: LiquidThemeKey;
+  liquidFont: LiquidFontKey;
+  liquidGlassStrength: number; // 0 - 100 %
+  liquidEcoMode: boolean;
   updatedAt?: unknown;
 }
 
@@ -105,6 +112,11 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   cardRadius: 24,
   pdfCardOpacity: 82,
   animationsEnabled: true,
+  uiStyle: 'classic',
+  liquidTheme: 'midnight_blue',
+  liquidFont: 'inter_tight',
+  liquidGlassStrength: 100,
+  liquidEcoMode: false,
   transforms: {
     login: { ...DEFAULT_PHOTO_TRANSFORM },
     member: { ...DEFAULT_PHOTO_TRANSFORM },

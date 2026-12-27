@@ -127,7 +127,7 @@ export function MemberProfileView({
       onLogout={onLogout}
     >
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-mobile-tabbar space-y-5 animate-page-enter">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 pb-mobile-tabbar space-y-5 animate-page-enter">
         {/* Hero Greeting Card (Navy Glass) — One Clear Primary Action */}
         <section
           className="ios-card-navy text-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 animate-card-enter"

@@ -43,7 +43,6 @@ import {
 import type { AdminDashboardData, Period } from '../../lib/types';
 import { useAutoHideSidebar } from '../../lib/useAutoHideSidebar';
 import { BrandLogo } from '../BrandLogo';
-import { LiquidSummaryPanel } from '../LiquidSummaryPanel';
 import { Modal } from '../Modal';
 import { AppBootSkeleton, ContentCardSkeleton } from '../Skeleton';
 import { FloatingBottomTabBar, type SlidingTabItem } from '../SlidingTabBar';
@@ -582,9 +581,7 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
 
         {/* Tab body */}
         <main
-          className={`flex-1 w-full mx-auto px-4 sm:px-6 pt-5 pb-mobile-tabbar animate-page-enter transition-all duration-300 ${
-            sidebar.isPinned ? 'max-w-6xl' : 'max-w-7xl'
-          }`}
+          className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 pb-mobile-tabbar animate-page-enter transition-all duration-300"
           key={tab}
         >
           {dataError && (
@@ -981,33 +978,6 @@ export function AdminPortal({ onBackHome, onNotify }: AdminPortalProps) {
           ) : null}
         </main>
       </div>
-
-      {/* Desktop Right Summary Panel (Liquid Glass only — Klasik stays untouched) */}
-      {isLiquid && (
-        <LiquidSummaryPanel
-          kicker="Portal HRD"
-          title={dashboardData?.period.name || 'Belum ada periode'}
-          subtitle={activeLabel}
-          stats={[
-            { label: 'Anggota', value: dashboardData ? String(dashboardData.members.length) : '0' },
-            { label: 'Penugasan', value: dashboardData ? String(dashboardData.assignments.length) : '0' },
-            {
-              label: 'Respon Masuk',
-              value: dashboardData ? String(dashboardData.responses.length) : '0',
-              accent: Boolean(dashboardData && dashboardData.responses.length > 0),
-            },
-          ]}
-          actionLabel={periods.length > 0 ? 'Pengaturan Tampilan' : undefined}
-          onAction={
-            periods.length > 0
-              ? () => {
-                  setSettingsSub('appearance');
-                  selectTab('settings');
-                }
-              : undefined
-          }
-        />
-      )}
 
       {/* Mobile Floating Bottom Tab Bar: Beranda, Anggota, Raport, Lainnya */}
       {periods.length > 0 && (

@@ -194,7 +194,7 @@ export function MemberRaportView({
       onLogout={onLogout}
     >
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-mobile-tabbar space-y-5 animate-page-enter">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-5 pb-mobile-tabbar space-y-5 animate-page-enter">
         {/* 1. Identitas Anggota */}
         <section
           className="ios-card-navy text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center gap-6 animate-card-enter"

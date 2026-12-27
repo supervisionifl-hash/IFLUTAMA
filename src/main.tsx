@@ -7,13 +7,13 @@ import { LiquidThemeProvider } from './lib/LiquidThemeContext.tsx';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
-  <LiquidThemeProvider>
-    <AppearanceProvider>
+  <AppearanceProvider>
+    <LiquidThemeProvider>
       <BrandingProvider>
         <CopyProvider>
           <App />
         </CopyProvider>
       </BrandingProvider>
-    </AppearanceProvider>
-  </LiquidThemeProvider>
+    </LiquidThemeProvider>
+  </AppearanceProvider>
 );

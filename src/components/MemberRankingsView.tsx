@@ -54,7 +54,7 @@ export function MemberRankingsView({
         onNavigate={onNavigate}
         onLogout={onLogout}
       >
-        <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-28 lg:pb-12">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-6 pb-28 lg:pb-12">
           <section className="ios-card p-5 sm:p-6 space-y-5">
             <div className="flex items-start gap-3">
               <span className="w-11 h-11 rounded-[16px] bg-[#E8EEF6] text-[#0F2544] flex items-center justify-center shrink-0">
@@ -97,7 +97,7 @@ export function MemberRankingsView({
       onNavigate={onNavigate}
       onLogout={onLogout}
     >
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6 pb-28 lg:pb-12 space-y-5">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 pt-6 pb-28 lg:pb-12 space-y-5">
         {/* Header Card */}
         <section className="ios-card p-5 sm:p-6 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-3">

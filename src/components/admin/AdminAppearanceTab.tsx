@@ -36,6 +36,8 @@ import {
 } from '../../lib/appearanceTypes';
 import { useBranding } from '../../lib/BrandingContext';
 import { formatReadableError } from '../../lib/firebase';
+import { DEFAULT_LIQUID_PREFS } from '../../lib/liquidTheme';
+import { useLiquidTheme } from '../../lib/LiquidThemeContext';
 import { resolveLogoDisplayConfig } from '../../lib/raportUtils';
 import type { PublishedRaport } from '../../lib/types';
 import { BrandLogo } from '../BrandLogo';
@@ -75,6 +77,7 @@ function clonePhotos(
 
 export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabProps) {
   const { branding } = useBranding();
+  const { clearLocalOverride } = useLiquidTheme();
   const {
     config: liveConfig,
     photos: livePhotos,
@@ -261,7 +264,7 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
     setSaving(true);
     try {
       const nextCfg = normalizeAppearanceConfig(draftConfig);
-      await saveAppearanceConfig(nextCfg);
+      const saved = await saveAppearanceConfig(nextCfg);
 
       const slotsToPersist = Array.from(dirtySlots);
       for (const slot of slotsToPersist) {
@@ -269,7 +272,7 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
         if (doc) {
           await saveBackgroundPhotoDoc(slot, {
             ...doc,
-            transform: nextCfg.transforms[slot],
+            transform: saved.config.transforms[slot],
           });
         } else {
           await saveBackgroundPhotoDoc(slot, null);
@@ -281,18 +284,20 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
         if (persistedPhotos[slot]) {
           persistedPhotos[slot] = {
             ...persistedPhotos[slot]!,
-            transform: nextCfg.transforms[slot],
+            transform: saved.config.transforms[slot],
           };
         }
       }
 
-      setSavedSnapshotConfig(cloneConfig(nextCfg));
+      clearLocalOverride();
+      setSavedSnapshotConfig(cloneConfig(saved.config));
       setSavedSnapshotPhotos(clonePhotos(persistedPhotos));
-      setSavedAppearance(nextCfg, persistedPhotos);
+      setDraftConfig(cloneConfig(saved.config));
+      setSavedAppearance(saved.config, persistedPhotos, saved.version);
       setDirtySlots(new Set());
-      onNotify('success', 'Tampilan & foto latar berhasil disimpan untuk seluruh anggota.');
+      onNotify('success', 'Tampilan & foto latar berhasil disimpan ke Firestore untuk seluruh anggota.');
     } catch (err) {
-      onNotify('error', `Gagal menyimpan tampilan: ${formatReadableError(err)}`);
+      onNotify('error', `Gagal menyimpan tampilan ke Firestore: ${formatReadableError(err)}`);
     } finally {
       setSaving(false);
     }
@@ -466,7 +471,38 @@ export function AdminAppearanceTab({ periodName, onNotify }: AdminAppearanceTabP
       )}
 
       {/* Mode Tampilan Antarmuka: Klasik vs Liquid Glass (Baru) */}
-      <LiquidStyleSwitcher />
+      <LiquidStyleSwitcher
+        isAdminDraft
+        value={{
+          uiStyle: draftConfig.uiStyle,
+          theme: draftConfig.liquidTheme,
+          font: draftConfig.liquidFont,
+          glassStrength: draftConfig.liquidGlassStrength,
+          ecoMode: draftConfig.liquidEcoMode,
+        }}
+        onChange={(patch) =>
+          setDraftConfig((prev) => ({
+            ...prev,
+            ...(patch.uiStyle !== undefined ? { uiStyle: patch.uiStyle } : {}),
+            ...(patch.theme !== undefined ? { liquidTheme: patch.theme } : {}),
+            ...(patch.font !== undefined ? { liquidFont: patch.font } : {}),
+            ...(patch.glassStrength !== undefined
+              ? { liquidGlassStrength: patch.glassStrength }
+              : {}),
+            ...(patch.ecoMode !== undefined ? { liquidEcoMode: patch.ecoMode } : {}),
+          }))
+        }
+        onReset={() =>
+          setDraftConfig((prev) => ({
+            ...prev,
+            uiStyle: 'liquid',
+            liquidTheme: DEFAULT_LIQUID_PREFS.theme,
+            liquidFont: DEFAULT_LIQUID_PREFS.font,
+            liquidGlassStrength: DEFAULT_LIQUID_PREFS.glassStrength,
+            liquidEcoMode: DEFAULT_LIQUID_PREFS.ecoMode,
+          }))
+        }
+      />
 
       {/* Main Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">

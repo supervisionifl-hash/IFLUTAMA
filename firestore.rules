@@ -473,7 +473,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'preset', 'accent', 'photoBlur', 'brightness', 'saturation',
           'overlayDarkness', 'glassBlur', 'glassOpacity', 'cardRadius',
-          'pdfCardOpacity', 'animationsEnabled', 'transforms', 'updatedAt'
+          'pdfCardOpacity', 'animationsEnabled', 'transforms',
+          'uiStyle', 'liquidTheme', 'liquidFont', 'liquidGlassStrength', 'liquidEcoMode',
+          'updatedAt'
         ])
         && data.preset in ['teal', 'navy', 'blue', 'purple', 'peach', 'dark']
         && data.accent in ['teal', 'navy', 'blue', 'violet', 'rose', 'emerald']
@@ -487,6 +489,11 @@ service cloud.firestore {
         && data.pdfCardOpacity is number && data.pdfCardOpacity >= 45 && data.pdfCardOpacity <= 96
         && data.animationsEnabled is bool
         && data.transforms is map
+        && (!('uiStyle' in data) || data.uiStyle in ['classic', 'liquid'])
+        && (!('liquidTheme' in data) || data.liquidTheme in ['midnight_blue', 'aurora', 'crystal_black', 'light'])
+        && (!('liquidFont' in data) || data.liquidFont in ['inter_tight', 'outfit', 'manrope'])
+        && (!('liquidGlassStrength' in data) || (data.liquidGlassStrength is number && data.liquidGlassStrength >= 0 && data.liquidGlassStrength <= 100))
+        && (!('liquidEcoMode' in data) || data.liquidEcoMode is bool)
         && data.updatedAt == request.time;
     }
 

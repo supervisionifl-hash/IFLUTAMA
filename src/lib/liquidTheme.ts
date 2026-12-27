@@ -102,34 +102,71 @@ export const LIQUID_FONT_ORDER: LiquidFontKey[] = ['inter_tight', 'outfit', 'man
 
 const LIQUID_FONT_LINK_ID = 'ifl-liquid-font-link';
 
-export function readLiquidThemePrefs(): LiquidThemePrefs {
-  if (typeof window === 'undefined') return DEFAULT_LIQUID_PREFS;
+export interface LocalLiquidOverride {
+  baseVersion: string;
+  prefs: LiquidThemePrefs;
+}
+
+export function sanitizeLiquidPrefs(raw?: Partial<LiquidThemePrefs> | null): LiquidThemePrefs {
+  if (!raw) return { ...DEFAULT_LIQUID_PREFS };
+  const uiStyle: UiStyle = raw.uiStyle === 'liquid' ? 'liquid' : 'classic';
+  const theme: LiquidThemeKey =
+    raw.theme && raw.theme in LIQUID_THEMES ? raw.theme : 'midnight_blue';
+  const font: LiquidFontKey =
+    raw.font && raw.font in LIQUID_FONTS ? raw.font : 'inter_tight';
+  const glassStrength =
+    typeof raw.glassStrength === 'number' && Number.isFinite(raw.glassStrength)
+      ? Math.max(0, Math.min(100, Math.round(raw.glassStrength)))
+      : 100;
+  const ecoMode = Boolean(raw.ecoMode);
+  return { uiStyle, theme, font, glassStrength, ecoMode };
+}
+
+export function readLocalLiquidOverride(globalVersion: string): LiquidThemePrefs | null {
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(LIQUID_THEME_STORAGE_KEY);
-    if (!raw) return DEFAULT_LIQUID_PREFS;
-    const parsed = JSON.parse(raw) as Partial<LiquidThemePrefs>;
-    const uiStyle: UiStyle = parsed.uiStyle === 'liquid' ? 'liquid' : 'classic';
-    const theme: LiquidThemeKey =
-      parsed.theme && parsed.theme in LIQUID_THEMES ? parsed.theme : 'midnight_blue';
-    const font: LiquidFontKey =
-      parsed.font && parsed.font in LIQUID_FONTS ? parsed.font : 'inter_tight';
-    const glassStrength =
-      typeof parsed.glassStrength === 'number' && Number.isFinite(parsed.glassStrength)
-        ? Math.max(0, Math.min(100, Math.round(parsed.glassStrength)))
-        : 100;
-    const ecoMode = Boolean(parsed.ecoMode);
-    return { uiStyle, theme, font, glassStrength, ecoMode };
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalLiquidOverride>;
+    // Ignore legacy unversioned entries or entries created before latest admin save
+    if (
+      !parsed ||
+      typeof parsed.baseVersion !== 'string' ||
+      !parsed.prefs ||
+      typeof parsed.prefs !== 'object'
+    ) {
+      window.localStorage.removeItem(LIQUID_THEME_STORAGE_KEY);
+      return null;
+    }
+    if (globalVersion && parsed.baseVersion !== globalVersion) {
+      window.localStorage.removeItem(LIQUID_THEME_STORAGE_KEY);
+      return null;
+    }
+    return sanitizeLiquidPrefs(parsed.prefs);
   } catch {
-    return DEFAULT_LIQUID_PREFS;
+    return null;
   }
 }
 
-export function saveLiquidThemePrefs(prefs: LiquidThemePrefs): void {
+export function saveLocalLiquidOverride(baseVersion: string, prefs: LiquidThemePrefs): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LIQUID_THEME_STORAGE_KEY, JSON.stringify(prefs));
+    const entry: LocalLiquidOverride = {
+      baseVersion,
+      prefs: sanitizeLiquidPrefs(prefs),
+    };
+    window.localStorage.setItem(LIQUID_THEME_STORAGE_KEY, JSON.stringify(entry));
   } catch {
     // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function clearLocalLiquidOverride(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(LIQUID_THEME_STORAGE_KEY);
+  } catch {
+    // Ignore
   }
 }
 
@@ -146,7 +183,6 @@ export function syncLiquidFontLink(uiStyle: UiStyle, font: LiquidFontKey): void 
     return;
   }
   const meta = LIQUID_FONTS[font] ?? LIQUID_FONTS.inter_tight;
-  // subset=latin memastikan font hanya memuat rentang Latin woff2
   const href = `https://fonts.googleapis.com/css2?family=${meta.googleQuery}&subset=latin&display=swap`;
   if (existing && existing.getAttribute('href') === href) return;
   if (existing) {
@@ -161,7 +197,10 @@ export function syncLiquidFontLink(uiStyle: UiStyle, font: LiquidFontKey): void 
   document.head.appendChild(link);
 }
 
-/** Terapkan token CSS & atribut data pada <html> untuk mode Klasik vs Liquid Glass Baru. */
+/**
+ * Terapkan token CSS & atribut data pada <html> untuk mode Klasik vs Liquid Glass Baru.
+ * Tema gelap menggunakan minimal 80% kepekatan (0.84 - 0.96) agar teks selalu tajam >= 4.5:1.
+ */
 export function applyLiquidThemeToDocument(prefs: LiquidThemePrefs): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
@@ -177,18 +216,24 @@ export function applyLiquidThemeToDocument(prefs: LiquidThemePrefs): void {
   const ratio = Math.max(0, Math.min(1, prefs.glassStrength / 100));
   const blurPx = prefs.ecoMode ? 0 : Math.round(ratio * 24);
   const satPct = prefs.ecoMode ? 100 : Math.round(100 + ratio * 80); // 100% -> 180%
+
+  // Floor ketat >= 0.80 pada seluruh permukaan gelap agar kontras >= 4.5:1
   const panelAlpha = meta.isDark
-    ? (0.72 - ratio * 0.24).toFixed(2) // 0.72 (padat) -> 0.48 (kaca)
-    : (0.94 - ratio * 0.24).toFixed(2); // 0.94 -> 0.70
+    ? (0.96 - ratio * 0.08).toFixed(2) // 0.96 (padat) -> 0.88 (kaca pekat)
+    : (0.96 - ratio * 0.08).toFixed(2); // 0.96 -> 0.88
   const cardAlpha = meta.isDark
-    ? (0.78 - ratio * 0.22).toFixed(2) // 0.78 -> 0.56
-    : (0.95 - ratio * 0.20).toFixed(2); // 0.95 -> 0.75
+    ? (0.94 - ratio * 0.10).toFixed(2) // 0.94 -> 0.84 (selalu >= 0.80)
+    : (0.95 - ratio * 0.09).toFixed(2); // 0.95 -> 0.86
+  const modalAlpha = meta.isDark
+    ? (0.97 - ratio * 0.05).toFixed(2) // 0.97 -> 0.92
+    : (0.98 - ratio * 0.04).toFixed(2); // 0.98 -> 0.94
 
   root.style.setProperty('--lq-blur', `${blurPx}px`);
   root.style.setProperty('--lq-sat', `${satPct}%`);
   root.style.setProperty('--lq-strength', ratio.toFixed(2));
-  root.style.setProperty('--lq-panel-alpha', prefs.ecoMode ? (meta.isDark ? '0.94' : '0.98') : panelAlpha);
-  root.style.setProperty('--lq-card-alpha', prefs.ecoMode ? (meta.isDark ? '0.94' : '0.98') : cardAlpha);
+  root.style.setProperty('--lq-panel-alpha', prefs.ecoMode ? '0.97' : panelAlpha);
+  root.style.setProperty('--lq-card-alpha', prefs.ecoMode ? '0.96' : cardAlpha);
+  root.style.setProperty('--lq-modal-alpha', prefs.ecoMode ? '0.98' : modalAlpha);
   root.style.setProperty('--lq-font', fontMeta.cssFamily);
 
   // Sinkronkan color-scheme agar scrollbar/input native selaras

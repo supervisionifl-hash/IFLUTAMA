@@ -13,6 +13,7 @@ import {
   type DeviceAppearancePrefs,
   type PhotoTransform,
 } from './appearanceTypes';
+import { LIQUID_FONTS, LIQUID_THEMES, type LiquidFontKey, type LiquidThemeKey, type UiStyle } from './liquidTheme';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   bumpGlobalVersion,
@@ -87,6 +88,18 @@ export function normalizeAppearanceConfig(raw?: Partial<AppearanceConfig> | null
   const accentKeys = ['teal', 'navy', 'blue', 'violet', 'rose', 'emerald'];
   const accent = raw.accent && accentKeys.includes(raw.accent) ? raw.accent : base.accent;
   const rawTransforms = raw.transforms ?? ({} as Partial<Record<BackgroundSlot, PhotoTransform>>);
+  const uiStyle: UiStyle = raw.uiStyle === 'liquid' ? 'liquid' : 'classic';
+  const liquidTheme: LiquidThemeKey =
+    raw.liquidTheme && raw.liquidTheme in LIQUID_THEMES ? raw.liquidTheme : base.liquidTheme;
+  const liquidFont: LiquidFontKey =
+    raw.liquidFont && raw.liquidFont in LIQUID_FONTS ? raw.liquidFont : base.liquidFont;
+  const liquidGlassStrength = clamp(
+    raw.liquidGlassStrength ?? base.liquidGlassStrength,
+    0,
+    100,
+    base.liquidGlassStrength
+  );
+  const liquidEcoMode = Boolean(raw.liquidEcoMode);
   return {
     preset,
     accent,
@@ -99,6 +112,11 @@ export function normalizeAppearanceConfig(raw?: Partial<AppearanceConfig> | null
     cardRadius: clamp(raw.cardRadius ?? base.cardRadius, 14, 36, base.cardRadius),
     pdfCardOpacity: clamp(raw.pdfCardOpacity ?? base.pdfCardOpacity, 45, 96, base.pdfCardOpacity),
     animationsEnabled: raw.animationsEnabled !== false,
+    uiStyle,
+    liquidTheme,
+    liquidFont,
+    liquidGlassStrength,
+    liquidEcoMode,
     transforms: {
       login: normalizeTransform(rawTransforms.login),
       member: normalizeTransform(rawTransforms.member),
@@ -109,40 +127,58 @@ export function normalizeAppearanceConfig(raw?: Partial<AppearanceConfig> | null
   };
 }
 
-export function readCachedAppearanceConfig(): AppearanceConfig | null {
+export function readCachedAppearanceEntry(): { config: AppearanceConfig; version: string } | null {
   const cached = readVersionedCache<AppearanceConfig>(APPEARANCE_CONFIG_CACHE_KEY);
   if (!cached) return null;
-  return normalizeAppearanceConfig(cached.data);
+  return {
+    config: normalizeAppearanceConfig(cached.data),
+    version: cached.version,
+  };
 }
 
-export async function loadAppearanceConfigWithCache(force = false): Promise<AppearanceConfig> {
+export function readCachedAppearanceConfig(): AppearanceConfig | null {
+  return readCachedAppearanceEntry()?.config ?? null;
+}
+
+export async function loadAppearanceConfigWithVersion(
+  force = false
+): Promise<{ config: AppearanceConfig; version: string }> {
   const cached = readVersionedCache<AppearanceConfig>(APPEARANCE_CONFIG_CACHE_KEY);
-  if (!force) {
-    const versions = await fetchGlobalVersions(false);
-    if (cached && versions?.appearance && cached.version === versions.appearance) {
-      return normalizeAppearanceConfig(cached.data);
+  const versions = await fetchGlobalVersions(force);
+
+  if (!force && cached) {
+    if (versions?.appearance && cached.version === versions.appearance) {
+      return { config: normalizeAppearanceConfig(cached.data), version: cached.version };
     }
-    if (cached && !versions?.appearance && Date.now() - cached.cachedAt < LEGACY_CACHE_TTL_MS) {
-      return normalizeAppearanceConfig(cached.data);
+    if (!versions?.appearance && Date.now() - cached.cachedAt < LEGACY_CACHE_TTL_MS) {
+      return { config: normalizeAppearanceConfig(cached.data), version: cached.version };
     }
   }
 
   try {
     const cfgSnap = await getDoc(doc(db, 'appearance', 'config'));
-    const versions = await fetchGlobalVersions(false);
     if (!cfgSnap.exists()) {
       const def = normalizeAppearanceConfig(null);
-      writeVersionedCache(APPEARANCE_CONFIG_CACHE_KEY, def, versions?.appearance || 'default');
-      return def;
+      const ver = versions?.appearance || 'default';
+      writeVersionedCache(APPEARANCE_CONFIG_CACHE_KEY, def, ver);
+      return { config: def, version: ver };
     }
     const raw = cfgSnap.data() as Partial<AppearanceConfig>;
     const normalized = normalizeAppearanceConfig(raw);
     const ver = versions?.appearance || extractDocVersion(raw.updatedAt) || 'legacy';
     writeVersionedCache(APPEARANCE_CONFIG_CACHE_KEY, normalized, ver);
-    return normalized;
+    return { config: normalized, version: ver };
   } catch {
-    return cached ? normalizeAppearanceConfig(cached.data) : normalizeAppearanceConfig(null);
+    if (cached) {
+      return { config: normalizeAppearanceConfig(cached.data), version: cached.version };
+    }
+    return { config: normalizeAppearanceConfig(null), version: 'default' };
   }
+}
+
+export async function loadAppearanceConfigWithCache(force = false): Promise<AppearanceConfig> {
+  const entry = await loadAppearanceConfigWithVersion(force);
+  return entry.config;
 }
 
 /** Load a single background slot from IndexedDB if version matches, otherwise download only that doc */
@@ -235,7 +271,9 @@ export async function loadAppearanceBundle(
   return { config, photos };
 }
 
-export async function saveAppearanceConfig(config: AppearanceConfig): Promise<void> {
+export async function saveAppearanceConfig(
+  config: AppearanceConfig
+): Promise<{ config: AppearanceConfig; version: string }> {
   const normalized = normalizeAppearanceConfig(config);
   try {
     await setDoc(doc(db, 'appearance', 'config'), {
@@ -250,14 +288,21 @@ export async function saveAppearanceConfig(config: AppearanceConfig): Promise<vo
       cardRadius: Math.round(normalized.cardRadius),
       pdfCardOpacity: Math.round(normalized.pdfCardOpacity),
       animationsEnabled: normalized.animationsEnabled,
+      uiStyle: normalized.uiStyle,
+      liquidTheme: normalized.liquidTheme,
+      liquidFont: normalized.liquidFont,
+      liquidGlassStrength: Math.round(normalized.liquidGlassStrength),
+      liquidEcoMode: normalized.liquidEcoMode,
       transforms: normalized.transforms,
       updatedAt: serverTimestamp(),
     });
     const nextVersion = makeVersionTag();
     writeVersionedCache(APPEARANCE_CONFIG_CACHE_KEY, normalized, nextVersion);
     await bumpGlobalVersion({ appearance: nextVersion });
+    return { config: normalized, version: nextVersion };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'appearance/config');
+    throw error;
   }
 }
 
