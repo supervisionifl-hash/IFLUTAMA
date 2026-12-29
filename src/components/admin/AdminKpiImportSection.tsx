@@ -565,7 +565,11 @@ export function AdminKpiImportSection({
                 <span className="font-mono">{KPI_DETAIL_CSV_HEADERS.join(', ')}</span>. Format
                 bulan <span className="font-mono">YYYY-MM</span>. Nilai KPI bulanan ={' '}
                 <strong>Grand Score × 10</strong> (0 dihitung 0, kosong tidak dihitung). Impor
-                ulang hanya mengganti anggota dan bulan yang sama.
+                ulang hanya mengganti anggota dan bulan yang sama.{' '}
+                <strong>Attendance</strong> di sini khusus kegiatan departemen/divisi (terpisah
+                dari komponen Kehadiran &amp; Keaktifan program/projek/event bersama); daftar
+                kegiatan diambil per anggota dan kegiatan yang tidak tercantum tidak dianggap{' '}
+                <em>Absent</em>.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1191,8 +1195,8 @@ export function AdminKpiImportSection({
                                 </p>
                                 <p className="text-xs text-[#4A607A] mt-0.5">
                                   KPI: {entry.detail.kpi.rows.length} baris · Competences:{' '}
-                                  {entry.detail.competences.rows.length} baris · Attendance:{' '}
-                                  {entry.detail.attendance.rows.length} baris
+                                  {entry.detail.competences.rows.length} baris · Attendance
+                                  Dept/Divisi: {entry.detail.attendance.rows.length} baris
                                 </p>
                               </div>
                               <div className="flex items-center gap-3 shrink-0">
@@ -1223,7 +1227,9 @@ export function AdminKpiImportSection({
                                   return (
                                     <div key={ck} className="space-y-1">
                                       <p className="font-bold text-[#0F2544]">
-                                        {sec.title} ({sec.bobotKomponen || '—'})
+                                        {ck === 'attendance'
+                                          ? 'Attendance Departemen/Divisi (KPI 20%)'
+                                          : `${sec.title} (${sec.bobotKomponen || '—'})`}
                                         {sec.total && (
                                           <span className="ml-2 font-mono text-[#0D9488]">
                                             Total: {sec.total.skor || '—'}

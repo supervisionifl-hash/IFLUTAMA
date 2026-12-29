@@ -1643,7 +1643,7 @@ function RaportPdfDocument({
   if (hasKpiDetailPages) {
     tocItems.push({
       title: 'Rincian KPI per Bulan',
-      sub: 'Key Performance Indicators 50%, Competences 30%, Attendance 20% & Grand Score',
+      sub: 'Key Performance Indicators 50%, Competences 30%, Attendance Departemen/Divisi (KPI 20%) & Grand Score',
       page: tocPages.kpiDetail,
     });
   }
@@ -1955,7 +1955,7 @@ function RaportPdfDocument({
           {
             kind: 'attendance',
             section: monthDetail.attendance,
-            heading: formatKpiSectionHeading(monthDetail.attendance, 'Attendance', '20%'),
+            heading: 'Attendance Departemen/Divisi (KPI 20%)',
             fallbackWeight: '20%',
           },
         ];
@@ -2079,10 +2079,22 @@ function RaportPdfDocument({
                 )}
 
                 {entry.kind === 'attendance' && (
-                  <View style={styles.kpiTableHeader}>
-                    <Text style={[styles.kpiTh, styles.kpiAttColName]}>Nama Kegiatan</Text>
-                    <Text style={[styles.kpiTh, styles.kpiAttColStatus]}>Status</Text>
-                  </View>
+                  <>
+                    <Text
+                      style={{
+                        fontSize: 7.8,
+                        color: INK_MUTED,
+                        marginBottom: 4,
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      Kehadiran kegiatan departemen/divisi sesuai CSV anggota pada bulan ini (terpisah dari komponen Kehadiran &amp; Keaktifan untuk program, projek, dan event bersama).
+                    </Text>
+                    <View style={styles.kpiTableHeader}>
+                      <Text style={[styles.kpiTh, styles.kpiAttColName]}>Nama Kegiatan</Text>
+                      <Text style={[styles.kpiTh, styles.kpiAttColStatus]}>Status</Text>
+                    </View>
+                  </>
                 )}
               </View>
 

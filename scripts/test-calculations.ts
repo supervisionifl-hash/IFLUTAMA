@@ -760,10 +760,32 @@ function testRankingsCoreCategoriesAndRules() {
     publishedByCodeHash: publishedSplit,
     config: { ...DEFAULT_RANKING_CONFIG, deptFormula: 'split_staff_dirman' },
   });
-  // (90 + 90 + 80) / 3 = 86.67
-  assert.equal(cSplitAll.departemenTerbaik[0].score, 86.67);
+  // (90 + 90 + 80) / 3 = 86.6666... -> truncate2 = 86.66
+  assert.equal(cSplitAll.departemenTerbaik[0].score, 86.66);
   // avg(avg(90,90)=90, avg(80)=80) = 85
   assert.equal(cSplitFormula.departemenTerbaik[0].score, 85);
+
+  // Uji truncate2 pada split_staff_dirman (staffAvg = (80+80+82)/3 = 80.6666 -> 80.66, dirmanAvg = 90 -> (80.66+90)/2 = 85.33)
+  const sExtra = makeMember({
+    id: 'st-extra',
+    codeHash: 'h-st-extra',
+    name: 'Extra Staff HRD',
+    role: 'Staff HRD',
+    department: 'HRD',
+  });
+  const cSplitTrunc = computeRankings({
+    members: [d1, s1, s2, sExtra],
+    publishedByCodeHash: {
+      [d1.codeHash]: makePublishedRaport(d1, 90),
+      [s1.codeHash]: makePublishedRaport(s1, 80),
+      [s2.codeHash]: makePublishedRaport(s2, 80),
+      [sExtra.codeHash]: makePublishedRaport(sExtra, 82),
+    },
+    config: { ...DEFAULT_RANKING_CONFIG, deptFormula: 'split_staff_dirman' },
+  });
+  assert.equal(cSplitTrunc.departemenTerbaik[0].staffAvg, 80.66);
+  assert.equal(cSplitTrunc.departemenTerbaik[0].dirmanAvg, 90);
+  assert.equal(cSplitTrunc.departemenTerbaik[0].score, 85.33);
 
   // 3) Manual override + pemotongan data top3 & showScores: false
   const manualCfg: RankingConfig = {
@@ -1146,6 +1168,71 @@ function testKpiDetailCsvParsingAndGrandScore() {
   console.log('✓ KPI rincian CSV: koma/kutip/baris baru verbatim, Grand Score 0 vs kosong, ×10, isReplace, & matriks status dept');
 }
 
+function testKpiAttendanceDynamicPerMemberAndIsolated() {
+  const m1 = makeMember({ id: 'h1', name: 'Ani HRD', department: 'HRD', division: 'S&R' });
+  const m2 = makeMember({ id: 'h2', name: 'Budi HRD', department: 'HRD', division: 'L&D' });
+  const csv = [
+    'nama,bulan,komponen,bobot_komponen,tipe,item,uraian,bobot_item,goals,achieved,skor,status_hadir',
+    'Ani HRD,2026-10,Attendance,20%,rincian,Rapat Departemen HRD 1,,,,, ,Present',
+    'Ani HRD,2026-10,Attendance,20%,rincian,Rapat Divisi S&R 1,,,,, ,Excused',
+    'Ani HRD,2026-10,Attendance,20%,total,Total Attendance,,,,,1.50,',
+    'Ani HRD,2026-10,Grand Score,,total,Grand Score,,,,,8.00,',
+    'Budi HRD,2026-10,Attendance,20%,rincian,Rapat Divisi L&D 1,,,,, ,Present',
+    'Budi HRD,2026-10,Attendance,20%,total,Total Attendance,,,,,2.00,',
+    'Budi HRD,2026-10,Grand Score,,total,Grand Score,,,,,9.00,',
+  ].join('\n');
+
+  const res = parseAndValidateKpiDetailCsv({
+    rawText: csv,
+    allMembers: [m1, m2],
+    selectedDepartment: 'HRD',
+    existingInputs: {},
+  });
+  assert.equal(res.errorCount, 0);
+
+  const ani = res.entries.find((e) => e.memberId === 'h1');
+  const budi = res.entries.find((e) => e.memberId === 'h2');
+  assert.ok(ani && budi);
+  assert.deepEqual(
+    ani.detail.attendance.rows.map((r) => ({ item: r.item, status: r.statusHadir })),
+    [
+      { item: 'Rapat Departemen HRD 1', status: 'Present' },
+      { item: 'Rapat Divisi S&R 1', status: 'Excused' },
+    ]
+  );
+  // Budi tidak boleh otomatis mendapat kegiatan Ani sebagai Absent
+  assert.deepEqual(
+    budi.detail.attendance.rows.map((r) => ({ item: r.item, status: r.statusHadir })),
+    [{ item: 'Rapat Divisi L&D 1', status: 'Present' }]
+  );
+
+  // Perhitungan komponen Kehadiran & Keaktifan (program/projek/event bersama) tidak terpengaruh
+  const computed = computeRaportForMember({
+    member: budi.memberId === 'h2' ? m2 : m1,
+    period,
+    input: {
+      memberId: 'h2',
+      kpiScore: budi.newMonthlyScore,
+      kpiMonthly: { '2026-10': budi.newMonthlyScore },
+      kpiDetailMonths: ['2026-10'],
+      kpiNote: '',
+      attendanceScore: 70,
+      activenessScore: 60,
+    },
+    assignments: [],
+    responses: [],
+    config: DEFAULT_RAPORT_CONFIG,
+    events: [],
+    meetings: [],
+  });
+  assert.equal(computed.kpiScore, 90);
+  assert.equal(computed.attendanceRaw, 70);
+  assert.equal(computed.activenessRaw, 60);
+  assert.equal(computed.attendanceComponent, 65);
+
+  console.log('✓ KPI Attendance dept/divisi: dinamis per anggota tanpa auto-Absent & terpisah penuh dari Kehadiran & Keaktifan');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -1161,4 +1248,5 @@ testIncludeAllRankingsRule();
 testKpiNameNormalizationAndMatching();
 testKpiSummaryMergeNonDestructiveAndDetailProtection();
 testKpiDetailCsvParsingAndGrandScore();
+testKpiAttendanceDynamicPerMemberAndIsolated();
 console.log('\nSemua tes unit lulus!');

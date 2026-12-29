@@ -1,3 +1,4 @@
+import { truncate2 } from './raportUtils';
 import type {
   AdminMember,
   ComputedIncompleteRankingMember,
@@ -551,7 +552,7 @@ export function computeRankings(params: {
       .map((e) => e.score);
 
     const avg = (arr: number[]) =>
-      arr.length > 0 ? round2(arr.reduce((sum, v) => sum + v, 0) / arr.length) : null;
+      arr.length > 0 ? truncate2(arr.reduce((sum, v) => sum + v, 0) / arr.length) : null;
 
     const staffAvg = avg(staffScores);
     const dirmanAvg = avg(dirmanScores);
@@ -559,9 +560,9 @@ export function computeRankings(params: {
     let deptScore: number;
     if (config.deptFormula === 'split_staff_dirman') {
       const parts = [staffAvg, dirmanAvg].filter((v): v is number => v !== null);
-      deptScore = parts.length > 0 ? round2(parts.reduce((s, v) => s + v, 0) / parts.length) : 0;
+      deptScore = parts.length > 0 ? truncate2(parts.reduce((s, v) => s + v, 0) / parts.length) : 0;
     } else {
-      deptScore = round2(deptMembers.reduce((sum, e) => sum + e.score, 0) / deptMembers.length);
+      deptScore = truncate2(deptMembers.reduce((sum, e) => sum + e.score, 0) / deptMembers.length);
     }
 
     deptRawList.push({
