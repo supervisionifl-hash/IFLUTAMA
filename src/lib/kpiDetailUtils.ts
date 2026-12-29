@@ -1,11 +1,14 @@
-import { computeKpiMonthlyAverage, truncate2 } from './raportUtils';
+import { resolveMemberLevel } from './rankingUtils';
+import { computeKpiMonthlyAverage, shuffleSecure, truncate2 } from './raportUtils';
 import { formatKpiMonthKey, getKpiMonthsForPeriod, parseKpiMonthHeader } from './termRaport';
 import type {
   AdminMember,
   KpiComponentKey,
   KpiComponentSection,
   KpiMemberDetails,
+  KpiMessageDirection,
   KpiMonthDetail,
+  KpiSheetMessage,
   ParsedKpiCsvRow,
   RaportInput,
 } from './types';
@@ -14,11 +17,30 @@ import { normalizeCodeString, parseCsvMatrix } from './utils';
 export const EMPTY_DEPT_LABEL = '(Tanpa Departemen)';
 
 export const KPI_EVALUATOR_GUIDE = [
-  { role: 'Direktur', evaluator: 'Executive Director' },
+  { role: 'Direktur', evaluator: 'Direktur Eksekutif' },
   { role: 'Manajer', evaluator: 'Direktur' },
-  { role: 'Staff', evaluator: 'Manajer' },
-  { role: 'Executive Director', evaluator: 'Semua Direktur dan Manajer' },
+  { role: 'Staf', evaluator: 'Manajer' },
+  { role: 'Direktur Eksekutif', evaluator: 'Semua Direktur dan Manajer' },
 ] as const;
+
+/** Translates stored MemberLevel values into Bahasa Indonesia for display ONLY (never changes DB values). */
+export function formatMemberLevelId(level?: string): string {
+  if (level === 'Executive Director') return 'Direktur Eksekutif';
+  if (level === 'Staff') return 'Staf';
+  return level || '';
+}
+
+/** Translates Attendance status values into Bahasa Indonesia for display (keeps unknown custom values intact). */
+export function formatStatusHadirId(raw?: string): string {
+  const clean = String(raw ?? '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean === 'present' || clean === 'hadir') return 'Hadir';
+  if (clean === 'excused' || clean === 'izin' || clean === 'ijin') return 'Izin';
+  if (clean === 'absent' || clean === 'tidak hadir' || clean === 'absen' || clean === 'alpha') {
+    return 'Tidak Hadir';
+  }
+  return String(raw ?? '');
+}
 
 export const KPI_DETAIL_CSV_HEADERS = [
   'nama',
@@ -152,21 +174,21 @@ export function matchMemberForDepartment(params: {
   return { member: inDept[0] };
 }
 
-/** Parses a Grand Score on 0–10 scale. Blank -> null; '0' -> 0. */
+/** Parses Nilai Akhir KPI (Grand Score) on 0–10 scale. Blank -> null; '0' -> 0. */
 export function parseGrandScore(raw: string): { value: number | null; error?: string } {
   const clean = String(raw ?? '').trim().replace(',', '.');
   if (!clean) return { value: null };
   const num = Number(clean);
   if (!Number.isFinite(num) || Number.isNaN(num)) {
-    return { value: null, error: `Grand Score "${raw}" bukan angka valid.` };
+    return { value: null, error: `Nilai Akhir KPI "${raw}" bukan angka valid.` };
   }
   if (num < 0 || num > 10) {
-    return { value: null, error: `Grand Score ${num} di luar rentang 0–10.` };
+    return { value: null, error: `Nilai Akhir KPI ${num} di luar rentang 0–10.` };
   }
   return { value: num };
 }
 
-/** Converts a Grand Score (0–10) to a monthly KPI score (0–100) using truncate2. */
+/** Converts a Nilai Akhir KPI / Grand Score (0–10) to a monthly KPI score (0–100) using truncate2. */
 export function grandScoreToMonthlyKpi(grandScore: number | null): number | null {
   if (grandScore === null || !Number.isFinite(grandScore)) return null;
   if (grandScore < 0 || grandScore > 10) return null;
@@ -609,18 +631,153 @@ export function mergeSummaryKpiInput(params: {
 // DETAIL KPI CSV (RINCIAN PER KOMPONEN & GRAND SCORE)
 // ============================================================
 
-type DetailComponentClass = KpiComponentKey | 'grand';
+type DetailComponentClass = KpiComponentKey | 'grand' | 'message';
 
 function classifyComponent(rawKomponen: string, rawItem: string): DetailComponentClass | null {
   const k = rawKomponen.trim().toLowerCase();
   const it = rawItem.trim().toLowerCase();
-  if (/grand\s*(score|total)|total\s*akhir|nilai\s*akhir/.test(k) || /grand\s*(score|total)/.test(it)) {
+  if (k === 'pesan' || k === 'message') {
+    return 'message';
+  }
+  if (
+    /grand\s*(score|total)|total\s*akhir|nilai\s*akhir(\s*kpi)?/.test(k) ||
+    /grand\s*(score|total)|nilai\s*akhir\s*kpi/.test(it)
+  ) {
     return 'grand';
   }
-  if (/kpi|key\s*performance/.test(k)) return 'kpi';
+  if (/kpi|key\s*performance|indikator\s*kinerja\s*utama/.test(k)) return 'kpi';
   if (/competenc|kompetens/.test(k)) return 'competences';
   if (/attend|kehadiran|absen/.test(k)) return 'attendance';
   return null;
+}
+
+export function classifyMessageDirection(rawItem: string): KpiMessageDirection | null {
+  const norm = String(rawItem ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (norm === 'atasan ke bawahan') return 'atasan_ke_bawahan';
+  if (norm === 'bawahan ke atasan') return 'bawahan_ke_atasan';
+  return null;
+}
+
+export interface SuperiorMatchResult {
+  status: 'auto' | 'ambiguous' | 'none';
+  candidates: AdminMember[];
+  matchedMember?: AdminMember;
+}
+
+/**
+ * Resolves the direct superior(s) for a member based on org structure:
+ * - Staff -> Manajer in same department & division (fallback: same department)
+ * - Manajer -> Direktur in same department
+ * - Direktur -> Direktur Eksekutif (Executive Director)
+ * - Executive Director / unrecognized -> none (admin selects manually)
+ */
+export function resolveSuperiorCandidates(
+  member: AdminMember,
+  allMembers: AdminMember[]
+): SuperiorMatchResult {
+  const level = resolveMemberLevel(member);
+  const deptKey = getMemberDepartmentKey(member);
+  const divNorm = (member.division ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  let candidates: AdminMember[] = [];
+  if (level === 'Staff') {
+    const deptManagers = allMembers.filter(
+      (m) =>
+        m.id !== member.id &&
+        resolveMemberLevel(m) === 'Manajer' &&
+        getMemberDepartmentKey(m) === deptKey
+    );
+    if (divNorm) {
+      const sameDivManagers = deptManagers.filter(
+        (m) => (m.division ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === divNorm
+      );
+      candidates = sameDivManagers.length > 0 ? sameDivManagers : deptManagers;
+    } else {
+      candidates = deptManagers;
+    }
+  } else if (level === 'Manajer') {
+    candidates = allMembers.filter(
+      (m) =>
+        m.id !== member.id &&
+        resolveMemberLevel(m) === 'Direktur' &&
+        getMemberDepartmentKey(m) === deptKey
+    );
+  } else if (level === 'Direktur') {
+    candidates = allMembers.filter(
+      (m) => m.id !== member.id && resolveMemberLevel(m) === 'Executive Director'
+    );
+  }
+
+  if (candidates.length === 1) {
+    return { status: 'auto', candidates, matchedMember: candidates[0] };
+  }
+  if (candidates.length > 1) {
+    return { status: 'ambiguous', candidates };
+  }
+  return { status: 'none', candidates: [] };
+}
+
+/** Strips admin-only sheet messages before saving KPI detail snapshots to published_kpi_details. */
+export function stripKpiMessagesFromMonths(
+  months?: Record<string, KpiMonthDetail>
+): Record<string, KpiMonthDetail> {
+  const out: Record<string, KpiMonthDetail> = {};
+  if (!months) return out;
+  for (const [monthKey, detail] of Object.entries(months)) {
+    const { messages: _omitted, ...cleanDetail } = detail;
+    out[monthKey] = cleanDetail;
+  }
+  return out;
+}
+
+/**
+ * Collects and merges ALL messages addressed to `memberId`:
+ * - KPI sheet messages from EVERY owner & EVERY month where recipientMemberId === memberId
+ * - Saved `superiorNote` (deduplicated against exact KPI message matches)
+ * - Peer assessment comments (always kept verbatim)
+ * Returns a pure flat string[] with NO sender, source, role, or month metadata.
+ */
+export function collectMergedMessagesForMember(params: {
+  memberId: string;
+  kpiDetailsMap?: Record<string, KpiMemberDetails>;
+  superiorNote?: string;
+  peerMessages?: string[];
+  shuffle?: boolean;
+}): string[] {
+  const { memberId, kpiDetailsMap, superiorNote, peerMessages, shuffle = false } = params;
+  const normKey = (s: string) => s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+
+  const kpiTexts: string[] = [];
+  const kpiKeys = new Set<string>();
+  if (kpiDetailsMap) {
+    for (const memberDetail of Object.values(kpiDetailsMap)) {
+      if (!memberDetail?.months) continue;
+      for (const monthDetail of Object.values(memberDetail.months)) {
+        for (const msg of monthDetail.messages ?? []) {
+          if (msg.recipientMemberId !== memberId) continue;
+          if (typeof msg.text !== 'string' || msg.text.trim().length === 0) continue;
+          kpiTexts.push(msg.text);
+          kpiKeys.add(normKey(msg.text));
+        }
+      }
+    }
+  }
+
+  const combined: string[] = [...kpiTexts];
+
+  if (typeof superiorNote === 'string' && superiorNote.trim().length > 0) {
+    if (!kpiKeys.has(normKey(superiorNote))) {
+      combined.push(superiorNote);
+    }
+  }
+
+  for (const pm of peerMessages ?? []) {
+    if (typeof pm === 'string' && pm.trim().length > 0) {
+      combined.push(pm);
+    }
+  }
+
+  return shuffle ? shuffleSecure(combined) : combined;
 }
 
 function emptySection(key: KpiComponentKey, defaultTitle: string, defaultWeight: string): KpiComponentSection {
@@ -633,6 +790,23 @@ function emptySection(key: KpiComponentKey, defaultTitle: string, defaultWeight:
   };
 }
 
+export interface KpiPendingMessagePreview {
+  msgId: string;
+  entryKey: string;
+  rowIndex: number;
+  sheetOwnerId: string;
+  sheetOwnerName: string;
+  monthKey: string;
+  monthShort: string;
+  direction: KpiMessageDirection;
+  directionLabel: string;
+  text: string;
+  status: 'auto' | 'ambiguous' | 'none';
+  autoRecipientId: string;
+  autoRecipientName: string;
+  candidates: AdminMember[];
+}
+
 export interface KpiDetailMemberMonthPreview {
   memberId: string;
   memberName: string;
@@ -641,6 +815,7 @@ export interface KpiDetailMemberMonthPreview {
   monthLabel: string;
   detail: KpiMonthDetail;
   rowCount: number;
+  messageCount: number;
   oldMonthlyScore: number | null;
   newMonthlyScore: number | null;
   isReplace: boolean;
@@ -650,6 +825,9 @@ export interface KpiDetailPreviewResult {
   headerError?: string;
   department: string;
   entries: KpiDetailMemberMonthPreview[];
+  pendingMessages: KpiPendingMessagePreview[];
+  messageSummaryByRecipient: Array<{ memberId: string; memberName: string; count: number }>;
+  totalMessages: number;
   errorCount: number;
   warningCount: number;
   totalRows: number;
@@ -674,6 +852,9 @@ export function parseAndValidateKpiDetailCsv(params: {
     headerError,
     department: selectedDepartment,
     entries: [],
+    pendingMessages: [],
+    messageSummaryByRecipient: [],
+    totalMessages: 0,
     errorCount: 1,
     warningCount: 0,
     totalRows: 0,
@@ -725,10 +906,22 @@ export function parseAndValidateKpiDetailCsv(params: {
 
   const allErrors: KpiDetailPreviewResult['allErrors'] = [];
   const warnings: string[] = [];
-  const grouped = new Map<string, { member: AdminMember; monthKey: string; detail: KpiMonthDetail; rowCount: number; hasError: boolean }>();
+  const pendingMessages: KpiPendingMessagePreview[] = [];
+  const grouped = new Map<
+    string,
+    {
+      member: AdminMember;
+      monthKey: string;
+      detail: KpiMonthDetail;
+      rowCount: number;
+      hasError: boolean;
+      hasScoreRows: boolean;
+    }
+  >();
   const matchedMemberIds = new Set<string>();
   const updatedMonthsMap = new Map<string, { key: string; short: string; label: string }>();
   const seenImportedAt = new Date().toISOString();
+  let msgSeq = 0;
 
   rows.forEach((cols, i) => {
     const rowIndex = i + 2;
@@ -759,15 +952,32 @@ export function parseAndValidateKpiDetailCsv(params: {
       rowErrors.push(`Format bulan "${bulan}" tidak valid (wajib YYYY-MM, contoh: 2026-10).`);
     }
 
-    if (tipeRaw !== 'rincian' && tipeRaw !== 'total') {
-      rowErrors.push(`Kolom tipe "${cols[idxTipe] ?? ''}" harus berisi "rincian" atau "total".`);
+    if (tipeRaw !== 'rincian' && tipeRaw !== 'total' && tipeRaw !== 'pesan') {
+      rowErrors.push(`Kolom tipe "${cols[idxTipe] ?? ''}" harus berisi "rincian", "total", atau "pesan".`);
     }
 
     const compClass = classifyComponent(komponen, item);
     if (!compClass) {
       rowErrors.push(
-        `Komponen "${komponen}" tidak dikenali (gunakan Key Performance Indicators, Competences, Attendance, atau Grand Score).`
+        `Komponen "${komponen}" tidak dikenali (gunakan Indikator Kinerja Utama (KPI), Kompetensi, Kehadiran Departemen/Divisi, Nilai Akhir KPI, atau Pesan).`
       );
+    }
+
+    let messageDir: KpiMessageDirection | null = null;
+    if (compClass === 'message' || tipeRaw === 'pesan') {
+      if (compClass !== 'message') {
+        rowErrors.push(`Baris bertipe "pesan" harus memakai komponen "Pesan".`);
+      }
+      if (tipeRaw !== 'pesan') {
+        rowErrors.push(`Baris berkomponen "Pesan" harus memakai tipe "pesan".`);
+      }
+      messageDir = classifyMessageDirection(item);
+      if (!messageDir) {
+        rowErrors.push(`Kolom item untuk Pesan harus berisi "Atasan ke Bawahan" atau "Bawahan ke Atasan".`);
+      }
+      if (!uraian.trim()) {
+        rowErrors.push('Kolom uraian untuk baris Pesan tidak boleh kosong.');
+      }
     }
 
     let grandNumeric: number | null = null;
@@ -803,31 +1013,96 @@ export function parseAndValidateKpiDetailCsv(params: {
         monthKey: bulan,
         detail: {
           monthKey: bulan,
-          kpi: emptySection('kpi', 'Key Performance Indicators', '50%'),
-          competences: emptySection('competences', 'Competences', '30%'),
-          attendance: emptySection('attendance', 'Attendance', '20%'),
+          kpi: emptySection('kpi', 'Indikator Kinerja Utama (KPI)', '50%'),
+          competences: emptySection('competences', 'Kompetensi', '30%'),
+          attendance: emptySection('attendance', 'Kehadiran Departemen/Divisi', '20%'),
           grandScoreRaw: '',
-          grandScoreLabel: 'Grand Score',
+          grandScoreLabel: 'Nilai Akhir KPI',
           grandScoreNumeric: null,
           monthlyScore: null,
+          messages: [],
           importedAt: seenImportedAt,
         },
         rowCount: 0,
         hasError: false,
+        hasScoreRows: false,
       };
       grouped.set(gKey, grp);
     }
     grp.rowCount += 1;
 
+    if (compClass === 'message' && messageDir) {
+      msgSeq += 1;
+      const msgId = `msg_${bulan}_${msgSeq}`;
+      const fmt = formatKpiMonthKey(bulan);
+
+      if (messageDir === 'atasan_ke_bawahan') {
+        const msgObj: KpiSheetMessage = {
+          id: msgId,
+          direction: messageDir,
+          recipientMemberId: member.id,
+          text: uraian,
+        };
+        grp.detail.messages = [...(grp.detail.messages ?? []), msgObj];
+        pendingMessages.push({
+          msgId,
+          entryKey: gKey,
+          rowIndex,
+          sheetOwnerId: member.id,
+          sheetOwnerName: member.name,
+          monthKey: bulan,
+          monthShort: fmt.short,
+          direction: messageDir,
+          directionLabel: 'Atasan ke Bawahan',
+          text: uraian,
+          status: 'auto',
+          autoRecipientId: member.id,
+          autoRecipientName: member.name,
+          candidates: [member],
+        });
+      } else {
+        const supRes = resolveSuperiorCandidates(member, allMembers);
+        const autoRecId = supRes.status === 'auto' && supRes.matchedMember ? supRes.matchedMember.id : '';
+        const autoRecName = supRes.status === 'auto' && supRes.matchedMember ? supRes.matchedMember.name : '';
+        const msgObj: KpiSheetMessage = {
+          id: msgId,
+          direction: messageDir,
+          recipientMemberId: autoRecId,
+          text: uraian,
+        };
+        grp.detail.messages = [...(grp.detail.messages ?? []), msgObj];
+        pendingMessages.push({
+          msgId,
+          entryKey: gKey,
+          rowIndex,
+          sheetOwnerId: member.id,
+          sheetOwnerName: member.name,
+          monthKey: bulan,
+          monthShort: fmt.short,
+          direction: messageDir,
+          directionLabel: 'Bawahan ke Atasan',
+          text: uraian,
+          status: supRes.status,
+          autoRecipientId: autoRecId,
+          autoRecipientName: autoRecName,
+          candidates: supRes.candidates,
+        });
+      }
+      return;
+    }
+
+    grp.hasScoreRows = true;
+
     if (compClass === 'grand') {
       grp.detail.grandScoreRaw = skor;
-      grp.detail.grandScoreLabel = item.trim() || komponen.trim() || 'Grand Score';
+      grp.detail.grandScoreLabel = item.trim() || komponen.trim() || 'Nilai Akhir KPI';
       grp.detail.grandScoreNumeric = grandNumeric;
       grp.detail.monthlyScore = grandScoreToMonthlyKpi(grandNumeric);
       return;
     }
 
-    const section = grp.detail[compClass!];
+    if (!compClass || compClass === 'message') return;
+    const section = grp.detail[compClass];
     if (bobotKomponen.trim()) section.bobotKomponen = bobotKomponen;
     if (komponen.trim() && section.rows.length === 0 && !section.total) {
       section.title = komponen;
@@ -855,7 +1130,11 @@ export function parseAndValidateKpiDetailCsv(params: {
     }
   });
 
+  const memberById = new Map(allMembers.map((m) => [m.id, m]));
+  const recCounts = new Map<string, { memberId: string; memberName: string; count: number }>();
+
   const entries: KpiDetailMemberMonthPreview[] = [];
+  const validEntryKeys = new Set<string>();
   for (const grp of grouped.values()) {
     if (grp.hasError) {
       warnings.push(
@@ -874,12 +1153,23 @@ export function parseAndValidateKpiDetailCsv(params: {
           : null;
     const isReplace = Boolean(prevDetailMonth);
 
-    if (grp.detail.grandScoreRaw === '' && grp.detail.monthlyScore === null) {
+    if (grp.hasScoreRows && grp.detail.grandScoreRaw === '' && grp.detail.monthlyScore === null) {
       warnings.push(
-        `${grp.member.name} (${fmt.short}): baris Grand Score kosong atau belum ada, sehingga bulan ini tidak dihitung ke rata-rata KPI.`
+        `${grp.member.name} (${fmt.short}): baris Nilai Akhir KPI kosong atau belum ada, sehingga bulan ini tidak dihitung ke rata-rata KPI.`
       );
     }
 
+    const msgCount = grp.detail.messages?.length ?? 0;
+    for (const msg of grp.detail.messages ?? []) {
+      const recId = msg.recipientMemberId || '';
+      const recKey = recId || '__pending__';
+      const recName = recId ? (memberById.get(recId)?.name ?? recId) : 'Perlu dipilih admin';
+      const cur = recCounts.get(recKey) ?? { memberId: recId, memberName: recName, count: 0 };
+      cur.count += 1;
+      recCounts.set(recKey, cur);
+    }
+
+    validEntryKeys.add(`${grp.member.id}__${grp.monthKey}`);
     matchedMemberIds.add(grp.member.id);
     updatedMonthsMap.set(grp.monthKey, { key: grp.monthKey, short: fmt.short, label: fmt.label });
     entries.push({
@@ -890,11 +1180,19 @@ export function parseAndValidateKpiDetailCsv(params: {
       monthLabel: fmt.label,
       detail: grp.detail,
       rowCount: grp.rowCount,
+      messageCount: msgCount,
       oldMonthlyScore: oldVal,
       newMonthlyScore: grp.detail.monthlyScore,
       isReplace,
     });
   }
+
+  const filteredPending = pendingMessages.filter((pm) => validEntryKeys.has(pm.entryKey));
+  const messageSummaryByRecipient = Array.from(recCounts.values()).sort((a, b) => {
+    if (!a.memberId && b.memberId) return -1;
+    if (a.memberId && !b.memberId) return 1;
+    return a.memberName.localeCompare(b.memberName, 'id');
+  });
 
   entries.sort((a, b) => {
     const mCmp = a.monthKey.localeCompare(b.monthKey);
@@ -910,6 +1208,9 @@ export function parseAndValidateKpiDetailCsv(params: {
   return {
     department: selectedDepartment,
     entries,
+    pendingMessages: filteredPending,
+    messageSummaryByRecipient,
+    totalMessages: filteredPending.length,
     errorCount: allErrors.length,
     warningCount: warnings.length,
     totalRows: rows.length,

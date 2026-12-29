@@ -749,7 +749,7 @@ export function buildPublishedMemberRankingSnapshot(params: {
 
 export const RANKING_CATEGORY_LABELS: Record<RankingCategoryKey, string> = {
   anggota_terbaik: 'Anggota Terbaik',
-  staff_terbaik: 'Staff Terbaik',
+  staff_terbaik: 'Staf Terbaik',
   manajer_terbaik: 'Manajer Terbaik',
   direktur_terbaik: 'Direktur Terbaik',
   departemen_terbaik: 'Departemen Terbaik',

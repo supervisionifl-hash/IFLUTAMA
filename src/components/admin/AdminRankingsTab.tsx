@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatReadableError } from '../../lib/firebase';
+import { formatMemberLevelId } from '../../lib/kpiDetailUtils';
 import {
   loadRankingConfig,
   publishRankingSnapshots,
@@ -584,7 +585,7 @@ export function AdminRankingsTab({
               className="ios-input min-h-[42px] text-[14px]"
             >
               <option value="all_members">Rata-rata semua anggota</option>
-              <option value="split_staff_dirman">Rata-rata dari (avg Staff &amp; avg Dirman)</option>
+              <option value="split_staff_dirman">Rata-rata dari (rerata Staf &amp; rerata Dirman)</option>
             </select>
           </div>
 
@@ -690,7 +691,7 @@ export function AdminRankingsTab({
             </h3>
             {activeCategory === 'direktur_terbaik' && (
               <p className="text-[12px] text-[#52637A]">
-                Executive Director tidak ikut kategori Direktur, Staff, maupun Departemen.
+                Direktur Eksekutif tidak ikut kategori Direktur, Staf, maupun Departemen.
               </p>
             )}
           </div>
@@ -783,7 +784,7 @@ export function AdminRankingsTab({
                     <th className="py-3 px-4 font-semibold w-20">Peringkat</th>
                     <th className="py-3 px-4 font-semibold">Departemen</th>
                     <th className="py-3 px-4 font-semibold text-right">Anggota</th>
-                    <th className="py-3 px-4 font-semibold text-right">Avg Staff / Dirman</th>
+                    <th className="py-3 px-4 font-semibold text-right">Rerata Staf / Dirman</th>
                     <th className="py-3 px-4 font-semibold text-right">Nilai Departemen</th>
                     <th className="py-3 px-4 font-semibold text-right w-28">Urutan</th>
                   </tr>
@@ -878,7 +879,7 @@ export function AdminRankingsTab({
                         {item.role || '—'} · {item.level === 'Executive Director' ? 'Non-departemen' : item.department || '—'}
                       </p>
                     </td>
-                    <td className="py-3 px-4 text-[13px] text-[#334E68]">{item.level || 'Belum dikenali'}</td>
+                    <td className="py-3 px-4 text-[13px] text-[#334E68]">{formatMemberLevelId(item.level) || 'Belum dikenali'}</td>
                     <td className="py-3 px-4 text-right text-[12px] text-[#52637A] tabular-nums whitespace-nowrap">
                       {fmtScore(item.sourceBreakdown.kpiScore)} /{' '}
                       {fmtScore(item.sourceBreakdown.attendanceComponent)} /{' '}
@@ -1133,7 +1134,7 @@ export function AdminRankingsTab({
               Sebanyak <strong className="text-[#0F2544]">{includeAllCandidates.length} anggota</strong> yang sebelumnya dikecualikan atau nilainya belum lengkap (tetapi sudah memiliki nilai akhir di raport terbit) akan diikutkan ke perhitungan peringkat.
             </p>
             <p className="text-[13px] text-[#52637A]">
-              Anggota berkategori <strong>&ldquo;tidak dinilai&rdquo;</strong> ({computed.excludedTidakDinilaiCount} orang) tetap tidak diikutkan. Executive Director tetap hanya masuk kategori <strong>Anggota Terbaik</strong>.
+              Anggota berkategori <strong>&ldquo;tidak dinilai&rdquo;</strong> ({computed.excludedTidakDinilaiCount} orang) tetap tidak diikutkan. Direktur Eksekutif tetap hanya masuk kategori <strong>Anggota Terbaik</strong>.
             </p>
             <div className="max-h-60 overflow-y-auto rounded-xl border border-[#DCE3EC] divide-y divide-[#EDF2F7] bg-[#F8FAFC]">
               {includeAllCandidates.map((c) => (

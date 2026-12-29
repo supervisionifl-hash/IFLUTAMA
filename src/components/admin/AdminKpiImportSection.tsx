@@ -16,6 +16,7 @@ import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import { formatReadableError } from '../../lib/firebase';
 import {
   buildDepartmentKpiStatusMatrix,
+  formatStatusHadirId,
   getMemberDepartmentKey,
   getUniqueDepartments,
   KPI_DETAIL_CSV_HEADERS,
@@ -102,6 +103,7 @@ export function AdminKpiImportSection({
   // --- Detail KPI CSV state ---
   const [detailPreview, setDetailPreview] = useState<KpiDetailPreviewResult | null>(null);
   const [expandedDetailKey, setExpandedDetailKey] = useState<string | null>(null);
+  const [messageRecipientOverrides, setMessageRecipientOverrides] = useState<Record<string, string>>({});
   const [savingDetail, setSavingDetail] = useState(false);
   const [detailSaveError, setDetailSaveError] = useState<string | null>(null);
 
@@ -139,11 +141,11 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Key Performance Indicators',
+          'Indikator Kinerja Utama (KPI)',
           '50%',
           'rincian',
           'Contoh KPI 1',
-          'Isi action step di sini',
+          'Isi langkah aksi di sini',
           '',
           'Target 100%',
           '90%',
@@ -153,7 +155,7 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Key Performance Indicators',
+          'Indikator Kinerja Utama (KPI)',
           '50%',
           'total',
           'Total KPI',
@@ -167,7 +169,7 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Competences',
+          'Kompetensi',
           '30%',
           'rincian',
           'Komunikasi',
@@ -181,10 +183,10 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Competences',
+          'Kompetensi',
           '30%',
           'total',
-          'Total Competences',
+          'Total Kompetensi',
           '',
           '',
           '',
@@ -195,7 +197,7 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Attendance',
+          'Kehadiran Departemen/Divisi',
           '20%',
           'rincian',
           'Rapat Departemen 1',
@@ -204,15 +206,15 @@ export function AdminKpiImportSection({
           '',
           '',
           '',
-          'Present',
+          'Hadir',
         ],
         [
           m.name,
           defaultTemplateMonth,
-          'Attendance',
+          'Kehadiran Departemen/Divisi',
           '20%',
           'total',
-          'Total Attendance',
+          'Total Kehadiran Departemen/Divisi',
           '',
           '',
           '',
@@ -223,15 +225,43 @@ export function AdminKpiImportSection({
         [
           m.name,
           defaultTemplateMonth,
-          'Grand Score',
+          'Nilai Akhir KPI',
           '',
           'total',
-          'Grand Score',
+          'Nilai Akhir KPI',
           '',
           '',
           '',
           '',
           '8,9',
+          '',
+        ],
+        [
+          m.name,
+          defaultTemplateMonth,
+          'Pesan',
+          '',
+          'pesan',
+          'Atasan ke Bawahan',
+          'Contoh pesan dari atasan untuk pemilik lembar.',
+          '',
+          '',
+          '',
+          '',
+          '',
+        ],
+        [
+          m.name,
+          defaultTemplateMonth,
+          'Pesan',
+          '',
+          'pesan',
+          'Bawahan ke Atasan',
+          'Contoh pesan dari pemilik lembar untuk atasan.',
+          '',
+          '',
+          '',
+          '',
           '',
         ]
       );
@@ -277,6 +307,7 @@ export function AdminKpiImportSection({
     reader.onload = () => {
       setDetailSaveError(null);
       setExpandedDetailKey(null);
+      setMessageRecipientOverrides({});
       setDetailPreview(
         parseAndValidateKpiDetailCsv({
           rawText: String(reader.result ?? ''),
@@ -290,6 +321,43 @@ export function AdminKpiImportSection({
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
   };
+
+  const memberById = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
+  );
+
+  const pendingNeedingChoice = useMemo(
+    () => (detailPreview?.pendingMessages ?? []).filter((pm) => pm.status !== 'auto'),
+    [detailPreview]
+  );
+
+  const unresolvedMessageCount = useMemo(
+    () =>
+      pendingNeedingChoice.filter((pm) => !(messageRecipientOverrides[pm.msgId] ?? '').trim()).length,
+    [pendingNeedingChoice, messageRecipientOverrides]
+  );
+
+  const effectiveMessageSummary = useMemo(() => {
+    if (!detailPreview) return [];
+    const counts = new Map<string, { memberId: string; memberName: string; count: number }>();
+    for (const pm of detailPreview.pendingMessages) {
+      const chosenId =
+        pm.status === 'auto'
+          ? pm.autoRecipientId
+          : (messageRecipientOverrides[pm.msgId] ?? '').trim();
+      const key = chosenId || '__pending__';
+      const label = chosenId ? (memberById.get(chosenId)?.name ?? chosenId) : 'Perlu dipilih admin';
+      const cur = counts.get(key) ?? { memberId: chosenId, memberName: label, count: 0 };
+      cur.count += 1;
+      counts.set(key, cur);
+    }
+    return Array.from(counts.values()).sort((a, b) => {
+      if (!a.memberId && b.memberId) return -1;
+      if (a.memberId && !b.memberId) return 1;
+      return a.memberName.localeCompare(b.memberName, 'id');
+    });
+  }, [detailPreview, memberById, messageRecipientOverrides]);
 
   // --- Save handlers ---
   const handleSaveSummaryCsv = async () => {
@@ -396,17 +464,29 @@ export function AdminKpiImportSection({
       setDetailSaveError('Tidak ada grup rincian KPI valid untuk disimpan.');
       return;
     }
+    if (unresolvedMessageCount > 0) {
+      setDetailSaveError(
+        `Masih ada ${unresolvedMessageCount} pesan "Bawahan ke Atasan" yang penerimanya belum dipilih.`
+      );
+      return;
+    }
 
     setDetailSaveError(null);
     setSavingDetail(true);
     try {
       await batchUpsertKpiDetails({
         periodId: period.id,
-        entries: detailPreview.entries.map((entry) => ({
-          memberId: entry.memberId,
-          monthKey: entry.monthKey,
-          detail: entry.detail,
-        })),
+        entries: detailPreview.entries.map((entry) => {
+          const nextMessages = entry.detail.messages?.map((msg) => {
+            const overrideId = (messageRecipientOverrides[msg.id] ?? '').trim();
+            return overrideId ? { ...msg, recipientMemberId: overrideId } : msg;
+          });
+          return {
+            memberId: entry.memberId,
+            monthKey: entry.monthKey,
+            detail: nextMessages ? { ...entry.detail, messages: nextMessages } : entry.detail,
+          };
+        }),
         existingInputs: inputs,
         existingDetails: kpiDetailsMap,
       });
@@ -415,6 +495,7 @@ export function AdminKpiImportSection({
       const dept = detailPreview.department;
       setDetailPreview(null);
       setExpandedDetailKey(null);
+      setMessageRecipientOverrides({});
       onNotify(
         'success',
         `${count} rincian KPI bulanan departemen "${dept}" berhasil disimpan.`
@@ -564,12 +645,14 @@ export function AdminKpiImportSection({
                 Kolom:{' '}
                 <span className="font-mono">{KPI_DETAIL_CSV_HEADERS.join(', ')}</span>. Format
                 bulan <span className="font-mono">YYYY-MM</span>. Nilai KPI bulanan ={' '}
-                <strong>Grand Score × 10</strong> (0 dihitung 0, kosong tidak dihitung). Impor
-                ulang hanya mengganti anggota dan bulan yang sama.{' '}
-                <strong>Attendance</strong> di sini khusus kegiatan departemen/divisi (terpisah
-                dari komponen Kehadiran &amp; Keaktifan program/projek/event bersama); daftar
-                kegiatan diambil per anggota dan kegiatan yang tidak tercantum tidak dianggap{' '}
-                <em>Absent</em>.
+                <strong>Nilai Akhir KPI × 10</strong> (0 dihitung 0, kosong tidak dihitung). Menerima
+                istilah Indonesia maupun Inggris (contoh: <em>Hadir/Present</em>,{' '}
+                <em>Izin/Excused</em>, <em>Tidak Hadir/Absent</em>). Baris{' '}
+                <span className="font-mono">komponen=Pesan, tipe=pesan</span> menyimpan pesan{' '}
+                <em>Atasan ke Bawahan</em> atau <em>Bawahan ke Atasan</em> tanpa ikut dihitung.
+                Impor ulang hanya mengganti anggota dan bulan yang sama (termasuk pesannya).{' '}
+                <strong>Kehadiran Departemen/Divisi</strong> terpisah dari komponen Kehadiran
+                &amp; Keaktifan program/projek/event bersama.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1040,11 +1123,19 @@ export function AdminKpiImportSection({
                 </button>
                 <button
                   type="button"
-                  disabled={savingDetail || detailPreview.entries.length === 0}
+                  disabled={
+                    savingDetail ||
+                    detailPreview.entries.length === 0 ||
+                    unresolvedMessageCount > 0
+                  }
                   onClick={handleSaveDetailCsv}
                   className="min-h-[40px] px-5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  {savingDetail ? 'Menyimpan...' : 'Simpan Rincian Valid'}
+                  {savingDetail
+                    ? 'Menyimpan...'
+                    : unresolvedMessageCount > 0
+                      ? `Pilih ${unresolvedMessageCount} Penerima Pesan`
+                      : 'Simpan Rincian Valid'}
                 </button>
               </div>
             </div>
@@ -1156,6 +1247,92 @@ export function AdminKpiImportSection({
                   </div>
                 )}
 
+                {detailPreview.totalMessages > 0 && (
+                  <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-bold text-[#0F2544]">
+                        Ringkasan Pesan dari Lembar KPI ({detailPreview.totalMessages} pesan)
+                      </p>
+                      {unresolvedMessageCount > 0 && (
+                        <span className="font-semibold text-[#B45309]">
+                          {unresolvedMessageCount} pesan perlu dipilih penerimanya
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {effectiveMessageSummary.map((item) => (
+                        <span
+                          key={item.memberId || '__pending__'}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                            item.memberId
+                              ? 'bg-white border-[#DCE3EC] text-[#0F2544]'
+                              : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
+                          }`}
+                        >
+                          <span>{item.memberName}</span>
+                          <strong className="tabular-nums">{item.count} pesan</strong>
+                        </span>
+                      ))}
+                    </div>
+
+                    {pendingNeedingChoice.length > 0 && (
+                      <div className="pt-2 border-t border-[#DCE3EC] space-y-2">
+                        <p className="font-semibold text-[#92400E]">
+                          Tentukan penerima untuk pesan &ldquo;Bawahan ke Atasan&rdquo; yang
+                          belum pasti:
+                        </p>
+                        <div className="space-y-2 max-h-56 overflow-y-auto">
+                          {pendingNeedingChoice.map((pm) => {
+                            const selectedId = messageRecipientOverrides[pm.msgId] ?? '';
+                            const candidateList =
+                              pm.candidates.length > 0 ? pm.candidates : members.filter((m) => m.id !== pm.sheetOwnerId);
+                            return (
+                              <div
+                                key={pm.msgId}
+                                className="rounded-lg border border-[#FDE68A] bg-white p-2.5 space-y-1.5"
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="font-semibold text-[#0F2544]">
+                                      Pemilik lembar: {pm.sheetOwnerName} ({pm.monthShort})
+                                    </p>
+                                    <p className="text-xs text-[#4A607A]">
+                                      {pm.status === 'ambiguous'
+                                        ? `Ditemukan ${pm.candidates.length} kandidat atasan. Pilih penerima:`
+                                        : 'Atasan otomatis tidak ditemukan di struktur organisasi. Pilih penerima:'}
+                                    </p>
+                                  </div>
+                                  <select
+                                    value={selectedId}
+                                    onChange={(e) =>
+                                      setMessageRecipientOverrides((prev) => ({
+                                        ...prev,
+                                        [pm.msgId]: e.target.value,
+                                      }))
+                                    }
+                                    className="ios-input min-h-[38px] text-xs w-full sm:w-64 shrink-0"
+                                  >
+                                    <option value="">-- Pilih penerima --</option>
+                                    {candidateList.map((cand) => (
+                                      <option key={cand.id} value={cand.id}>
+                                        {cand.name}
+                                        {cand.role ? ` (${cand.role})` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <p className="text-xs text-[#334E68] bg-[#F8FAFC] rounded px-2 py-1.5 whitespace-pre-line line-clamp-3">
+                                  {pm.text}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Member x Month grouped table */}
                 <div className="space-y-2">
                   <p className="text-xs font-bold text-[#0F2544]">
@@ -1194,15 +1371,18 @@ export function AdminKpiImportSection({
                                   )}
                                 </p>
                                 <p className="text-xs text-[#4A607A] mt-0.5">
-                                  KPI: {entry.detail.kpi.rows.length} baris · Competences:{' '}
-                                  {entry.detail.competences.rows.length} baris · Attendance
+                                  KPI: {entry.detail.kpi.rows.length} baris · Kompetensi:{' '}
+                                  {entry.detail.competences.rows.length} baris · Kehadiran
                                   Dept/Divisi: {entry.detail.attendance.rows.length} baris
+                                  {entry.messageCount > 0
+                                    ? ` · Pesan: ${entry.messageCount}`
+                                    : ''}
                                 </p>
                               </div>
                               <div className="flex items-center gap-3 shrink-0">
                                 <div className="text-right">
                                   <p className="text-xs font-mono text-[#4A607A]">
-                                    GS: <strong>{entry.detail.grandScoreRaw || '—'}</strong>
+                                    Nilai Akhir: <strong>{entry.detail.grandScoreRaw || '—'}</strong>
                                   </p>
                                   <p className="text-xs font-mono font-bold text-[#0F2544] tabular-nums">
                                     {entry.oldMonthlyScore !== null
@@ -1228,7 +1408,7 @@ export function AdminKpiImportSection({
                                     <div key={ck} className="space-y-1">
                                       <p className="font-bold text-[#0F2544]">
                                         {ck === 'attendance'
-                                          ? 'Attendance Departemen/Divisi (KPI 20%)'
+                                          ? 'Kehadiran Departemen/Divisi (KPI 20%)'
                                           : `${sec.title} (${sec.bobotKomponen || '—'})`}
                                         {sec.total && (
                                           <span className="ml-2 font-mono text-[#0D9488]">
@@ -1243,7 +1423,7 @@ export function AdminKpiImportSection({
                                               <strong>{rr.item}</strong>
                                               {rr.uraian ? ` — ${rr.uraian}` : ''}
                                               {ck === 'attendance' && rr.statusHadir
-                                                ? ` [${rr.statusHadir}]`
+                                                ? ` [${formatStatusHadirId(rr.statusHadir)}]`
                                                 : rr.skor
                                                   ? ` (skor: ${rr.skor})`
                                                   : ''}
@@ -1257,7 +1437,7 @@ export function AdminKpiImportSection({
                                 <p className="font-semibold text-[#0F2544] pt-1 border-t border-[#DCE3EC] flex items-center gap-1.5">
                                   <CheckCircle2 className="w-3.5 h-3.5 text-[#0D9488]" />
                                   <span>
-                                    {entry.detail.grandScoreLabel}:{' '}
+                                    {entry.detail.grandScoreLabel || 'Nilai Akhir KPI'}:{' '}
                                     {entry.detail.grandScoreRaw || '(kosong)'}
                                     {entry.detail.monthlyScore !== null
                                       ? ` → Nilai KPI bulanan: ${formatRaportScore(entry.detail.monthlyScore)}`

@@ -5,6 +5,7 @@ import {
   getUnfilledMandatoryMeetings,
 } from '../src/lib/attendanceUtils';
 import {
+  buildPublishedSnapshot,
   computeRaportForMember,
   DEFAULT_RAPORT_CONFIG,
 } from '../src/lib/raportUtils';
@@ -30,6 +31,9 @@ import {
 } from '../src/lib/rankingUtils';
 import {
   buildDepartmentKpiStatusMatrix,
+  collectMergedMessagesForMember,
+  formatMemberLevelId,
+  formatStatusHadirId,
   grandScoreToMonthlyKpi,
   matchMemberForDepartment,
   mergeSummaryKpiInput,
@@ -37,6 +41,7 @@ import {
   parseAndValidateKpiDetailCsv,
   parseAndValidateKpiSummaryCsv,
   parseGrandScore,
+  stripKpiMessagesFromMonths,
 } from '../src/lib/kpiDetailUtils';
 import type {
   AdminMember,
@@ -1233,6 +1238,151 @@ function testKpiAttendanceDynamicPerMemberAndIsolated() {
   console.log('✓ KPI Attendance dept/divisi: dinamis per anggota tanpa auto-Absent & terpisah penuh dari Kehadiran & Keaktifan');
 }
 
+function testKpiMessagesIndonesianAndPublishMerge() {
+  // Label tampilan Bahasa Indonesia tanpa mengubah nilai tersimpan
+  assert.equal(formatMemberLevelId('Executive Director'), 'Direktur Eksekutif');
+  assert.equal(formatMemberLevelId('Staff'), 'Staf');
+  assert.equal(formatMemberLevelId('Direktur'), 'Direktur');
+  assert.equal(formatStatusHadirId('Present'), 'Hadir');
+  assert.equal(formatStatusHadirId('Hadir'), 'Hadir');
+  assert.equal(formatStatusHadirId('Excused'), 'Izin');
+  assert.equal(formatStatusHadirId('Izin'), 'Izin');
+  assert.equal(formatStatusHadirId('Absent'), 'Tidak Hadir');
+  assert.equal(formatStatusHadirId('Tidak Hadir'), 'Tidak Hadir');
+
+  // Struktur organisasi untuk pencocokan penerima "Bawahan ke Atasan"
+  const ed = makeMember({ id: 'ed1', name: 'Raka ED', role: 'Executive Director', department: '', division: '' });
+  const dir = makeMember({ id: 'd1', name: 'Dina Dir', role: 'Direktur HRD', department: 'HRD', division: '' });
+  const mgr1 = makeMember({ id: 'mgr1', name: 'Mira Mgr', role: 'Manajer S&R', department: 'HRD', division: 'S&R' });
+  const mgr2 = makeMember({ id: 'mgr2', name: 'Miko Mgr', role: 'Manajer L&D', department: 'HRD', division: 'L&D' });
+  const staff1 = makeMember({ id: 's1', name: 'Siti Staf', role: 'Staff S&R', department: 'HRD', division: 'S&R' });
+  const staffAmb = makeMember({ id: 's2', name: 'Surya Staf', role: 'Staff General', department: 'HRD', division: 'Umum' });
+  const all = [ed, dir, mgr1, mgr2, staff1, staffAmb];
+
+  // CSV memakai istilah Indonesia + baris Pesan + pesan tidak memengaruhi skor
+  const csv = [
+    'nama,bulan,komponen,bobot_komponen,tipe,item,uraian,bobot_item,goals,achieved,skor,status_hadir',
+    'Siti Staf,2026-10,Indikator Kinerja Utama (KPI),50%,rincian,KPI 1,Aksi 1,,100%,100%,10,',
+    'Siti Staf,2026-10,Kompetensi,30%,rincian,Komunikasi,Baik,100%,5,5,5,',
+    'Siti Staf,2026-10,Kehadiran Departemen/Divisi,20%,rincian,Rapat S&R,,,,, ,Hadir',
+    'Siti Staf,2026-10,Kehadiran Departemen/Divisi,20%,rincian,Rapat HRD,,,,, ,Izin',
+    'Siti Staf,2026-10,Kehadiran Departemen/Divisi,20%,rincian,Rapat Ekstra,,,,, ,Tidak Hadir',
+    'Siti Staf,2026-10,Nilai Akhir KPI,,total,Nilai Akhir KPI,,,,,8.75,',
+    // Pesan Atasan ke Bawahan -> ditujukan ke pemilik lembar (s1)
+    'Siti Staf,2026-10,Pesan,,pesan,Atasan ke Bawahan,"Keep up the good work, Siti!",,,,,',
+    // Pesan Bawahan ke Atasan -> otomatis ke mgr1 (Manajer HRD / S&R)
+    'Siti Staf,2026-10,Pesan,,pesan,Bawahan ke Atasan,"Terima kasih atas bimbingannya, Kak Mira.",,,,,',
+    // Pesan Bawahan ke Atasan ambigu (Surya divisi Umum, ada 2 Manajer di HRD -> harus dipilih admin)
+    'Surya Staf,2026-10,Pesan,,pesan,Bawahan ke Atasan,"Mohon arahan untuk kuartal depan.",,,,,',
+    'Surya Staf,2026-10,Nilai Akhir KPI,,total,Nilai Akhir KPI,,,,,8.00,',
+  ].join('\n');
+
+  const res = parseAndValidateKpiDetailCsv({
+    rawText: csv,
+    allMembers: all,
+    selectedDepartment: 'HRD',
+    existingInputs: {},
+  });
+
+  assert.equal(res.errorCount, 0, JSON.stringify(res.allErrors));
+  const sitiEntry = res.entries.find((e) => e.memberId === 's1');
+  const suryaEntry = res.entries.find((e) => e.memberId === 's2');
+  assert.ok(sitiEntry && suryaEntry);
+  // Pesan tidak ikut dihitung ke nilai KPI
+  assert.equal(sitiEntry.newMonthlyScore, 87.5);
+  assert.equal(sitiEntry.detail.messages?.length, 2);
+  assert.equal(sitiEntry.detail.messages?.[0].recipientMemberId, 's1');
+  assert.equal(sitiEntry.detail.messages?.[1].recipientMemberId, 'mgr1');
+  assert.equal(sitiEntry.detail.attendance.rows.length, 3);
+  assert.equal(formatStatusHadirId(sitiEntry.detail.attendance.rows[0].statusHadir), 'Hadir');
+  assert.equal(formatStatusHadirId(sitiEntry.detail.attendance.rows[1].statusHadir), 'Izin');
+  assert.equal(formatStatusHadirId(sitiEntry.detail.attendance.rows[2].statusHadir), 'Tidak Hadir');
+
+  // Ambiguous message harus ditandai status='ambiguous' dengan 2 kandidat Manajer HRD
+  const ambMsg = res.pendingMessages.find((pm) => pm.sheetOwnerId === 's2');
+  assert.ok(ambMsg);
+  assert.equal(ambMsg.status, 'ambiguous');
+  assert.equal(ambMsg.candidates.length, 2);
+
+  // stripKpiMessagesFromMonths menghapus properti messages agar tidak masuk published_kpi_details
+  const stripped = stripKpiMessagesFromMonths({ '2026-10': sitiEntry.detail });
+  assert.equal('messages' in stripped['2026-10'], false);
+
+  // collectMergedMessagesForMember mengumpulkan pesan untuk penerima & dedup persis dengan superiorNote
+  const detailsMap: Record<string, KpiMemberDetails> = {
+    s1: { memberId: 's1', months: { '2026-10': sitiEntry.detail } },
+  };
+  const mergedForSiti = collectMergedMessagesForMember({
+    memberId: 's1',
+    kpiDetailsMap: detailsMap,
+    superiorNote: '  Keep up the good work, Siti!  ',
+    peerMessages: ['Semangat terus Siti!'],
+    shuffle: false,
+  });
+  // Duplikat persis dengan superiorNote hanya muncul sekali
+  assert.deepEqual(mergedForSiti, ['Keep up the good work, Siti!', 'Semangat terus Siti!']);
+
+  const mergedForMgr = collectMergedMessagesForMember({
+    memberId: 'mgr1',
+    kpiDetailsMap: detailsMap,
+    shuffle: false,
+  });
+  assert.deepEqual(mergedForMgr, ['Terima kasih atas bimbingannya, Kak Mira.']);
+
+  // buildPublishedSnapshot menggabungkan & mengosongkan superiorNote pada dokumen terbit
+  const computed = computeRaportForMember({
+    member: staff1,
+    period,
+    input: {
+      memberId: 's1',
+      kpiScore: 87.5,
+      kpiMonthly: { '2026-10': 87.5 },
+      kpiDetailMonths: ['2026-10'],
+      kpiNote: 'Keep up the good work, Siti!',
+      attendanceScore: 90,
+      activenessScore: 90,
+    },
+    assignments: [],
+    responses: [
+      {
+        assignmentId: 'a1',
+        evaluatorId: 'mgr1',
+        evaluateeId: 's1',
+        relationship: 'Atasan',
+        codeHash: 'a'.repeat(64),
+        scores: { q1: 4 },
+        comment: 'Hebat dan teliti.',
+        submittedAt: Timestamp.fromMillis(1),
+      },
+    ],
+    config: DEFAULT_RAPORT_CONFIG,
+    events: [],
+    meetings: [],
+  });
+
+  const snap = buildPublishedSnapshot({
+    computed,
+    period,
+    config: DEFAULT_RAPORT_CONFIG,
+    branding: { organizationName: 'IFL', logoDataUrl: '' },
+    publishedBy: 'admin@test.local',
+    hasKpiDetails: true,
+    extraKpiMessages: collectMergedMessagesForMember({
+      memberId: 's1',
+      kpiDetailsMap: detailsMap,
+      shuffle: false,
+    }),
+  });
+
+  assert.equal(snap.superiorNote, '');
+  assert.deepEqual(
+    [...snap.peerMessages].sort(),
+    ['Hebat dan teliti.', 'Keep up the good work, Siti!'].sort()
+  );
+
+  console.log('✓ Bahasa Indonesia, pesan lembar KPI, pencocokan atasan, strip privasi, dedup superiorNote, & gabung/acak terbit');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -1249,4 +1399,5 @@ testKpiNameNormalizationAndMatching();
 testKpiSummaryMergeNonDestructiveAndDetailProtection();
 testKpiDetailCsvParsingAndGrandScore();
 testKpiAttendanceDynamicPerMemberAndIsolated();
+testKpiMessagesIndonesianAndPublishMerge();
 console.log('\nSemua tes unit lulus!');

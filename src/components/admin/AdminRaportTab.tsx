@@ -62,6 +62,7 @@ import {
   sortEvents,
   sortMeetings,
 } from '../../lib/attendanceUtils';
+import { collectMergedMessagesForMember } from '../../lib/kpiDetailUtils';
 import {
   getRaportConfig,
   loadAllKpiDetails,
@@ -662,6 +663,11 @@ export function AdminRaportTab({
           existing: publishedMap[editMemberId],
           publishedBy: currentAdminEmail,
           hasKpiDetails: hasDetail,
+          extraKpiMessages: collectMergedMessagesForMember({
+            memberId: editMemberId,
+            kpiDetailsMap,
+            shuffle: false,
+          }),
         });
         await publishRaportSnapshots(period.id, [snap]);
         await syncPublishedKpiDetailsSnapshots(period.id, [
@@ -967,6 +973,11 @@ export function AdminRaportTab({
           existing: publishedMap[computed.member.id],
           publishedBy: currentAdminEmail,
           hasKpiDetails: hasDetail,
+          extraKpiMessages: collectMergedMessagesForMember({
+            memberId: computed.member.id,
+            kpiDetailsMap,
+            shuffle: false,
+          }),
         });
       });
       await publishRaportSnapshots(period.id, snapshots);
@@ -1153,6 +1164,11 @@ export function AdminRaportTab({
         config,
         branding,
         publishedBy: currentAdminEmail,
+        extraKpiMessages: collectMergedMessagesForMember({
+          memberId: c.member.id,
+          kpiDetailsMap,
+          shuffle: false,
+        }),
       }),
       version: 0,
     };
@@ -1244,7 +1260,7 @@ export function AdminRaportTab({
       'Jabatan',
       'Departemen',
       'Divisi',
-      'Key Performance Indicator (KPI)',
+      'Indikator Kinerja Utama (KPI)',
       'Rincian KPI Bulanan',
       'Kehadiran',
       'Keaktifan',

@@ -155,7 +155,7 @@ export function MemberRankingsView({
                   )}
                   {ownSummary.isDepartmentWinner && (
                     <div>
-                      <span className="text-[12px] text-[#334E68] block">Staff Terbaik Departemen</span>
+                      <span className="text-[12px] text-[#334E68] block">Staf Terbaik Departemen</span>
                       <span className="font-bold text-[#0B6B63]">Pemenang Departemenmu!</span>
                     </div>
                   )}

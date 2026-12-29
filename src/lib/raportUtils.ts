@@ -647,14 +647,41 @@ export function buildPublishedSnapshot(params: {
   existing?: PublishedRaport;
   publishedBy: string;
   hasKpiDetails?: boolean;
+  extraKpiMessages?: string[];
 }): Omit<PublishedRaport, 'publishedAt'> {
-  const { computed, period, config, branding, existing, publishedBy, hasKpiDetails } = params;
+  const {
+    computed,
+    period,
+    config,
+    branding,
+    existing,
+    publishedBy,
+    hasKpiDetails,
+    extraKpiMessages,
+  } = params;
   const hasEmail = Boolean(
     computed.member.email?.trim() &&
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(computed.member.email.trim())
   );
-  // Randomize anonymous peer message order at publish time so timing/index cannot reveal author
-  const shuffledMessages = shuffleSecure(computed.peerMessagesVerbatim);
+  // Gabungkan semua pesan untuk anggota (lembar KPI, catatan atasan tersimpan tanpa duplikat persis, dan peer assessment),
+  // lalu acak urutannya tanpa menyimpan sumber, pengirim, jabatan, atau bulan di dokumen terbit.
+  const normMsgKey = (s: string) => s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const kpiTexts = (extraKpiMessages ?? []).filter(
+    (m) => typeof m === 'string' && m.trim().length > 0
+  );
+  const kpiKeySet = new Set(kpiTexts.map(normMsgKey));
+  const combinedMessages: string[] = [...kpiTexts];
+  if (typeof computed.kpiNote === 'string' && computed.kpiNote.trim().length > 0) {
+    if (!kpiKeySet.has(normMsgKey(computed.kpiNote))) {
+      combinedMessages.push(computed.kpiNote);
+    }
+  }
+  for (const pm of computed.peerMessagesVerbatim) {
+    if (typeof pm === 'string' && pm.trim().length > 0) {
+      combinedMessages.push(pm);
+    }
+  }
+  const shuffledMessages = shuffleSecure(combinedMessages);
 
   return {
     memberId: computed.member.id,
@@ -696,7 +723,7 @@ export function buildPublishedSnapshot(params: {
     grade: computed.grade,
     gradeThresholds: config.gradeThresholds.map((t) => ({ ...t })),
     belowThresholdLabel: config.belowThresholdLabel,
-    superiorNote: computed.kpiNote,
+    superiorNote: '',
     peerMessages: shuffledMessages,
     driveLinks: {
       kpiUrl: computed.resolvedDriveLinks.kpiUrl ?? '',

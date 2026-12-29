@@ -25,6 +25,7 @@ import {
   getMeetingEffectiveLabel,
   MEMBER_CATEGORY_LABELS,
 } from './attendanceUtils';
+import { formatStatusHadirId } from './kpiDetailUtils';
 import {
   formatRaportScore,
   formatWeightPct,
@@ -1331,14 +1332,6 @@ function PageFooter({
   );
 }
 
-function chunkPairs<T>(items: T[]): Array<[T, T | null]> {
-  const rows: Array<[T, T | null]> = [];
-  for (let i = 0; i < items.length; i += 2) {
-    rows.push([items[i], items[i + 1] ?? null]);
-  }
-  return rows;
-}
-
 function wrapSvgLabel(label: string, maxCharsPerLine: number): [string, string | null] {
   const clean = label.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxCharsPerLine) return [clean, null];
@@ -1502,8 +1495,39 @@ function ExactVerticalBarChart({
   );
 }
 
+function translateKpiComponentLabelId(raw: string, fallbackTitle: string): string {
+  const clean = raw.trim();
+  const low = clean.toLowerCase();
+  if (!clean) return fallbackTitle;
+  if (low === 'key performance indicators' || low === 'key performance indicator' || low === 'kpi') {
+    return 'Indikator Kinerja Utama (KPI)';
+  }
+  if (low === 'competences' || low === 'competencies' || low === 'competency') {
+    return 'Kompetensi';
+  }
+  if (low === 'attendance' || low === 'kehadiran departemen/divisi') {
+    return 'Kehadiran Departemen/Divisi';
+  }
+  return clean;
+}
+
+function translateKpiGrandLabelId(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  if (!clean || clean.toLowerCase() === 'grand score') return 'Nilai Akhir KPI';
+  return clean;
+}
+
+function translateKpiTotalLabelId(raw?: string): string {
+  const clean = String(raw ?? '').trim();
+  const low = clean.toLowerCase();
+  if (low === 'total competences' || low === 'total competencies') return 'Total Kompetensi';
+  if (low === 'total attendance') return 'Total Kehadiran Departemen/Divisi';
+  if (low === 'grand score') return 'Nilai Akhir KPI';
+  return clean;
+}
+
 function formatKpiSectionHeading(section: KpiComponentSection, fallbackTitle: string, fallbackWeight: string): string {
-  const title = section.title?.trim() || fallbackTitle;
+  const title = translateKpiComponentLabelId(section.title ?? '', fallbackTitle);
   const weight = section.bobotKomponen?.trim() || fallbackWeight;
   if (!weight) return title;
   if (title.toLowerCase().includes(weight.toLowerCase())) return title;
@@ -1572,8 +1596,16 @@ function RaportPdfDocument({
   const yTicks =
     maxScale === 5 ? [5, 4, 3, 2, 1, 0] : [100, 80, 60, 40, 20, 0];
 
-  const peerMessages = (snapshot.peerMessages ?? []).filter((m) => m.trim().length > 0);
-  const messageRows = chunkPairs(peerMessages);
+  const rawPeerMessages = (snapshot.peerMessages ?? []).filter((m) => m.trim().length > 0);
+  const legacySupNote =
+    typeof snapshot.superiorNote === 'string' && snapshot.superiorNote.trim().length > 0
+      ? snapshot.superiorNote
+      : '';
+  const normMsgKey = (s: string) => s.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const unifiedMessages: string[] = [...rawPeerMessages];
+  if (legacySupNote && !new Set(rawPeerMessages.map(normMsgKey)).has(normMsgKey(legacySupNote))) {
+    unifiedMessages.push(legacySupNote);
+  }
 
   const sortedThresholds = [...(snapshot.gradeThresholds ?? [])].sort((a, b) => b.min - a.min);
 
@@ -1589,9 +1621,9 @@ function RaportPdfDocument({
       explain:
         snapshot.kpiScore !== null
           ? monthlyKpiEntries.length > 0
-            ? `Rata-rata capaian Key Performance Indicator (KPI) dari ${monthlyKpiEntries.length} bulan yang dinilai oleh atasan.`
+            ? `Rata-rata capaian Indikator Kinerja Utama (KPI) dari ${monthlyKpiEntries.length} bulan yang dinilai oleh atasan.`
             : 'Capaian target kerja dan tanggung jawab utama berdasarkan penilaian atasan.'
-          : 'Data Key Performance Indicator (KPI) belum tersedia pada periode ini sehingga tidak dihitung sebagai 0.',
+          : 'Data Indikator Kinerja Utama (KPI) belum tersedia pada periode ini sehingga tidak dihitung sebagai 0.',
       icon: 'target' as const,
     },
     {
@@ -1643,7 +1675,7 @@ function RaportPdfDocument({
   if (hasKpiDetailPages) {
     tocItems.push({
       title: 'Rincian KPI per Bulan',
-      sub: 'Key Performance Indicators 50%, Competences 30%, Attendance Departemen/Divisi (KPI 20%) & Grand Score',
+      sub: 'Indikator Kinerja Utama (KPI) 50%, Kompetensi 30%, Kehadiran Departemen/Divisi (KPI 20%) & Nilai Akhir KPI',
       page: tocPages.kpiDetail,
     });
   }
@@ -1943,19 +1975,19 @@ function RaportPdfDocument({
           {
             kind: 'kpi',
             section: monthDetail.kpi,
-            heading: formatKpiSectionHeading(monthDetail.kpi, 'Key Performance Indicators', '50%'),
+            heading: formatKpiSectionHeading(monthDetail.kpi, 'Indikator Kinerja Utama (KPI)', '50%'),
             fallbackWeight: '50%',
           },
           {
             kind: 'competences',
             section: monthDetail.competences,
-            heading: formatKpiSectionHeading(monthDetail.competences, 'Competences', '30%'),
+            heading: formatKpiSectionHeading(monthDetail.competences, 'Kompetensi', '30%'),
             fallbackWeight: '30%',
           },
           {
             kind: 'attendance',
             section: monthDetail.attendance,
-            heading: 'Attendance Departemen/Divisi (KPI 20%)',
+            heading: 'Kehadiran Departemen/Divisi (KPI 20%)',
             fallbackWeight: '20%',
           },
         ];
@@ -1970,7 +2002,7 @@ function RaportPdfDocument({
             <View style={styles.kpiGrandScoreCard} wrap={false}>
               <View>
                 <Text style={styles.kpiGrandScoreLabel}>
-                  {monthDetail.grandScoreLabel || 'Grand Score'}
+                  {translateKpiGrandLabelId(monthDetail.grandScoreLabel)}
                 </Text>
                 <Text style={styles.kpiGrandScoreSub}>
                   {monthFmt.label} · Nilai sesuai data CSV
@@ -2034,7 +2066,7 @@ function RaportPdfDocument({
                     {hasGrand && (
                       <View style={{ alignItems: 'flex-end' }}>
                         <Text style={[styles.kpiRunningMeta, { marginBottom: 0 }]}>
-                          {monthDetail.grandScoreLabel || 'Grand Score'}
+                          {translateKpiGrandLabelId(monthDetail.grandScoreLabel)}
                         </Text>
                         <Text style={{ fontSize: 13, fontWeight: 700, color: NAVY }}>
                           {monthDetail.grandScoreRaw !== '' ? monthDetail.grandScoreRaw : '—'}
@@ -2060,9 +2092,9 @@ function RaportPdfDocument({
                 {entry.kind === 'kpi' && (
                   <View style={styles.kpiTableHeader}>
                     <Text style={[styles.kpiTh, styles.kpiColItem]}>KPI</Text>
-                    <Text style={[styles.kpiTh, styles.kpiColAction]}>Action Step</Text>
-                    <Text style={[styles.kpiTh, styles.kpiColGoals]}>Goals</Text>
-                    <Text style={[styles.kpiTh, styles.kpiColAchieved]}>Achieved</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColAction]}>Langkah Aksi</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColGoals]}>Target</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColAchieved]}>Capaian</Text>
                     <Text style={[styles.kpiTh, styles.kpiColSkor]}>Skor</Text>
                   </View>
                 )}
@@ -2072,8 +2104,8 @@ function RaportPdfDocument({
                     <Text style={[styles.kpiTh, styles.compColAspek]}>Aspek</Text>
                     <Text style={[styles.kpiTh, styles.compColIndikator]}>Indikator</Text>
                     <Text style={[styles.kpiTh, styles.compColBobot]}>Bobot</Text>
-                    <Text style={[styles.kpiTh, styles.compColGoals]}>Goals</Text>
-                    <Text style={[styles.kpiTh, styles.compColAchieved]}>Achieved</Text>
+                    <Text style={[styles.kpiTh, styles.compColGoals]}>Target</Text>
+                    <Text style={[styles.kpiTh, styles.compColAchieved]}>Capaian</Text>
                     <Text style={[styles.kpiTh, styles.compColSkor]}>Skor</Text>
                   </View>
                 )}
@@ -2126,7 +2158,9 @@ function RaportPdfDocument({
                 return (
                   <View key={rIdx} style={styles.kpiTr} wrap={false}>
                     <Text style={[styles.kpiTd, styles.kpiAttColName]}>{row.item}</Text>
-                    <Text style={[styles.kpiTd, styles.kpiAttColStatus]}>{row.statusHadir}</Text>
+                    <Text style={[styles.kpiTd, styles.kpiAttColStatus]}>
+                      {formatStatusHadirId(row.statusHadir)}
+                    </Text>
                   </View>
                 );
               })}
@@ -2134,7 +2168,9 @@ function RaportPdfDocument({
               {/* Verbatim component total row */}
               {sec.total && entry.kind === 'kpi' && (
                 <View style={styles.kpiTrTotal} wrap={false}>
-                  <Text style={[styles.kpiTdBold, styles.kpiColItem]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiColItem]}>
+                    {translateKpiTotalLabelId(sec.total.label)}
+                  </Text>
                   <Text style={[styles.kpiTdBold, styles.kpiColAction]}>{sec.total.uraian}</Text>
                   <Text style={[styles.kpiTdBold, styles.kpiColGoals]}>{sec.total.goals}</Text>
                   <Text style={[styles.kpiTdBold, styles.kpiColAchieved]}>{sec.total.achieved}</Text>
@@ -2143,7 +2179,9 @@ function RaportPdfDocument({
               )}
               {sec.total && entry.kind === 'competences' && (
                 <View style={styles.kpiTrTotal} wrap={false}>
-                  <Text style={[styles.kpiTdBold, styles.compColAspek]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColAspek]}>
+                    {translateKpiTotalLabelId(sec.total.label)}
+                  </Text>
                   <Text style={[styles.kpiTdBold, styles.compColIndikator]}>{sec.total.uraian}</Text>
                   <Text style={[styles.kpiTdBold, styles.compColBobot]}>{sec.total.bobotKomponen}</Text>
                   <Text style={[styles.kpiTdBold, styles.compColGoals]}>{sec.total.goals}</Text>
@@ -2153,7 +2191,9 @@ function RaportPdfDocument({
               )}
               {sec.total && entry.kind === 'attendance' && (
                 <View style={styles.kpiTrTotal} wrap={false}>
-                  <Text style={[styles.kpiTdBold, styles.kpiAttColName]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiAttColName]}>
+                    {translateKpiTotalLabelId(sec.total.label)}
+                  </Text>
                   <Text style={[styles.kpiTdBold, styles.kpiAttColStatus]}>{sec.total.skor}</Text>
                 </View>
               )}
@@ -2418,69 +2458,54 @@ function RaportPdfDocument({
         <PageFooter styles={styles} leftText={txt('pdf_footer_left')} />
       </Page>
 
-      {/* ===== HALAMAN 6: PESAN TEMAN (Ref Page 9 open 2-column grid, strictly anonymous) ===== */}
+      {/* ===== HALAMAN PESAN UNTUK ANDA (Satu daftar acak tanpa sumber, pengirim, jabatan, atau bulan) ===== */}
       <Page size="A4" style={styles.page} wrap>
         <PageBackdrop src={backdrops.messages} style={styles.bgImage} />
         <Text style={{ position: 'absolute', opacity: 0, fontSize: 1 }} render={track('pesan')} />
         <BrandHeader styles={styles} orgName={orgName} />
 
-        <Text style={styles.pageTitle}>{txt('pdf_sec2_title')}</Text>
-        <Text style={[styles.lead, { marginBottom: 14 }]}>{txt('pdf_sec2_desc')}</Text>
-
-        {snapshot.superiorNote?.trim() ? (
-          <View style={styles.supBlock} wrap={false}>
-            <Text style={styles.supLabel}>{txt('pdf_superior_note_title')}</Text>
-            <Text style={styles.supText}>{snapshot.superiorNote.trim()}</Text>
-          </View>
-        ) : null}
+        <Text style={styles.pageTitle}>{txt('pdf_sec2_title') || 'Pesan untuk Anda'}</Text>
+        <Text style={[styles.lead, { marginBottom: 14 }]}>
+          {txt('pdf_sec2_desc') || 'Seluruh pesan ditampilkan apa adanya dalam urutan acak.'}
+        </Text>
 
         <View style={styles.sectionBulletRow}>
           <View style={styles.bulletDotPurple} />
           <Text style={styles.sectionBulletText}>
-            {txt('pdf_peer_msg_title')} ({peerMessages.length})
+            Pesan untuk Anda ({unifiedMessages.length})
           </Text>
         </View>
 
-        {peerMessages.length === 0 ? (
+        {unifiedMessages.length === 0 ? (
           <View style={styles.emptyBlock}>
-            <Text style={styles.emptyText}>{txt('pdf_peer_msg_empty')}</Text>
+            <Text style={styles.emptyText}>
+              {txt('pdf_peer_msg_empty') || 'Belum ada pesan untuk Anda pada periode ini.'}
+            </Text>
           </View>
         ) : (
-          messageRows.map(([leftMsg, rightMsg], rowIdx) => {
-            const leftNum = rowIdx * 2 + 1;
-            const rightNum = rowIdx * 2 + 2;
-            return (
-              <View key={rowIdx} style={styles.msgPairRow} wrap={false}>
-                <View style={styles.msgCol}>
-                  <View style={styles.msgBadgeRow}>
-                    <View
-                      style={rowIdx % 2 === 0 ? styles.msgCirclePurple : styles.msgCircleNavy}
-                    >
-                      <Text style={styles.msgCircleNum}>{String(leftNum).padStart(2, '0')}</Text>
-                    </View>
-                    <Text style={styles.msgMeta}>Pesan Rekan</Text>
-                  </View>
-                  <Text style={styles.msgBody}>{leftMsg}</Text>
+          unifiedMessages.map((msgText, idx) => (
+            <View
+              key={idx}
+              wrap
+              style={{
+                borderBottomWidth: 0.6,
+                borderBottomColor: RULE_LIGHT,
+                paddingBottom: 12,
+                marginBottom: 14,
+              }}
+            >
+              <View style={styles.msgBadgeRow} wrap={false}>
+                <View
+                  style={idx % 2 === 0 ? styles.msgCirclePurple : styles.msgCircleNavy}
+                >
+                  <Text style={styles.msgCircleNum}>
+                    {String(idx + 1).padStart(2, '0')}
+                  </Text>
                 </View>
-
-                {rightMsg !== null ? (
-                  <View style={styles.msgCol}>
-                    <View style={styles.msgBadgeRow}>
-                      <View
-                        style={rowIdx % 2 === 0 ? styles.msgCircleNavy : styles.msgCirclePurple}
-                      >
-                        <Text style={styles.msgCircleNum}>{String(rightNum).padStart(2, '0')}</Text>
-                      </View>
-                      <Text style={styles.msgMeta}>Pesan Anonim</Text>
-                    </View>
-                    <Text style={styles.msgBody}>{rightMsg}</Text>
-                  </View>
-                ) : (
-                  <View style={styles.msgColSpacer} />
-                )}
               </View>
-            );
-          })
+              <Text style={styles.msgBody}>{msgText}</Text>
+            </View>
+          ))
         )}
 
         <PageFooter styles={styles} leftText={txt('pdf_footer_left')} />

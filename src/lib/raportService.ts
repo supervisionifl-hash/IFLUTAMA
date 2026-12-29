@@ -13,6 +13,7 @@ import {
   type WriteBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { stripKpiMessagesFromMonths } from './kpiDetailUtils';
 import {
   bumpGlobalVersion,
   extractDocVersion,
@@ -596,12 +597,13 @@ export async function syncPublishedKpiDetailsSnapshots(
   for (const item of items) {
     const ref = doc(db, 'periods', periodId, 'published_kpi_details', item.codeHash);
     if (item.months && Object.keys(item.months).length > 0) {
+      const cleanMonths = stripKpiMessagesFromMonths(item.months);
       ops.push((batch) => {
         batch.set(ref, {
           codeHash: item.codeHash,
           memberId: item.memberId,
           periodId,
-          months: item.months,
+          months: cleanMonths,
           updatedAt: serverTimestamp(),
         });
       });

@@ -392,6 +392,15 @@ export interface KpiComponentSection {
   total: KpiDetailTotalRow | null;
 }
 
+export type KpiMessageDirection = 'atasan_ke_bawahan' | 'bawahan_ke_atasan';
+
+export interface KpiSheetMessage {
+  id: string;
+  direction: KpiMessageDirection;
+  recipientMemberId: string;
+  text: string;
+}
+
 export interface KpiMonthDetail {
   monthKey: string;
   kpi: KpiComponentSection;
@@ -401,6 +410,7 @@ export interface KpiMonthDetail {
   grandScoreLabel: string;
   grandScoreNumeric: number | null;
   monthlyScore: number | null;
+  messages?: KpiSheetMessage[];
   importedAt?: string;
 }
 
