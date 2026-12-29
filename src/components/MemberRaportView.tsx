@@ -21,18 +21,10 @@ import {
   fetchMemberPublishedRaport,
 } from '../lib/raportService';
 import {
-  formatMeetingDateShort,
-  formatNumId,
-  getAttendanceSectionTitle,
-  getMeetingEffectiveLabel,
-  MEMBER_CATEGORY_LABELS,
-} from '../lib/attendanceUtils';
-import {
   formatRaportScore,
   formatWeightPct,
   resolveLogoDisplayConfig,
 } from '../lib/raportUtils';
-import { getSortedKpiMonthlyEntries } from '../lib/termRaport';
 import type { MemberPortal, Period, PublishedKpiDetails, PublishedRaport } from '../lib/types';
 import { formatDeadlineId, getInitials } from '../lib/utils';
 import { AnimatedNumber } from './AnimatedNumber';
@@ -188,8 +180,6 @@ export function MemberRaportView({
         },
       ]
     : [];
-
-  const monthlyKpiEntries = snapshot ? getSortedKpiMonthlyEntries(snapshot.kpiMonthly) : [];
 
   const totalAssignments = portal.assignments.length;
   const roleLine =
@@ -350,163 +340,6 @@ export function MemberRaportView({
                   </div>
                 ))}
               </div>
-
-              {/* Monthly KPI Breakdown (shown only when admin entered monthly values) */}
-              {monthlyKpiEntries.length > 0 && (
-                <div className="p-4 sm:p-5 rounded-[18px] bg-white/85 border border-[#0F2544]/12 space-y-3 animate-card-enter">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[15px] font-bold text-[#0F2544]">
-                      Rincian {t('pdf_comp_kpi_title')} per Bulan
-                    </p>
-                    <p className="text-[13px] font-semibold text-[#0B6B63] tabular-nums">
-                      Rata-rata ({monthlyKpiEntries.length} bulan):{' '}
-                      {snapshot.kpiScore !== null ? formatRaportScore(snapshot.kpiScore) : '—'}
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
-                    {monthlyKpiEntries.map((entry) => (
-                      <div
-                        key={entry.key}
-                        className="rounded-[14px] bg-[#F4F7FA] border border-[#0F2544]/10 px-3 py-2.5 space-y-1.5"
-                      >
-                        <p className="text-[12px] font-semibold text-[#334E68]">{entry.short}</p>
-                        <p className="text-[18px] font-bold text-[#0F2544] tabular-nums leading-none">
-                          {formatRaportScore(entry.value)}
-                        </p>
-                        <div className="w-full h-1.5 bg-[#DCE6EE] rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-[#0F2544] progress-fill"
-                            style={{
-                              transform: `scaleX(${Math.max(0, Math.min(1, entry.value / 100))})`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Rincian Kehadiran & Keaktifan (Meeting mode snapshots only) */}
-              {snapshot.attendanceMode === 'meetings' && snapshot.attendanceDetail && (() => {
-                const detail = snapshot.attendanceDetail;
-                const sectionTitle = getAttendanceSectionTitle(
-                  snapshot.memberCategory ?? detail.memberCategory
-                );
-                return (
-                  <div className="p-4 sm:p-5 rounded-[18px] bg-white/90 border border-[#0F2544]/12 space-y-4 animate-card-enter">
-                    <div className="space-y-1">
-                      <h3 className="text-[16px] sm:text-[17px] font-bold text-[#0F2544]">
-                        {sectionTitle}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-[#334E68]">
-                        <span>
-                          Kategori: <strong className="text-[#0F2544]">{MEMBER_CATEGORY_LABELS[detail.memberCategory]}</strong>
-                        </span>
-                        {detail.memberCategory === 'staf' && (
-                          <span>
-                            Event:{' '}
-                            <strong className="text-[#0F2544]">
-                              {detail.memberEventNames.length > 0
-                                ? detail.memberEventNames.join(', ')
-                                : 'Tidak mengikuti event'}
-                            </strong>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {detail.groups.length === 0 ? (
-                      <p className="text-[14px] text-[#4A607A]">
-                        Tidak ada pertemuan selesai yang diikuti pada periode ini.
-                      </p>
-                    ) : (
-                      <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
-                        <table className="w-full text-left border-collapse text-[13px]">
-                          <thead className="bg-[#0F2544] text-white text-[12px]">
-                            <tr>
-                              <th className="py-2.5 px-3 font-semibold">Pertemuan</th>
-                              <th className="py-2.5 px-3 font-semibold">Tanggal</th>
-                              <th className="py-2.5 px-3 font-semibold">Sifat</th>
-                              <th className="py-2.5 px-3 font-semibold text-right">Kehadiran</th>
-                              <th className="py-2.5 px-3 font-semibold text-right">Keaktifan</th>
-                            </tr>
-                          </thead>
-                          {detail.groups.map((grp) => (
-                            <tbody key={grp.groupId}>
-                              <tr className="bg-[#E8EEF6] border-t border-[#CBD5E1]">
-                                <td colSpan={5} className="py-2 px-3 font-bold text-[#0F2544] text-[12px]">
-                                  {grp.groupTitle}
-                                </td>
-                              </tr>
-                              {grp.items.map((item) => {
-                                const lbl = getMeetingEffectiveLabel(item);
-                                return (
-                                  <tr key={item.meetingId} className="border-t border-[#EDF2F7]">
-                                    <td className="py-2 px-3 text-[#0F2544]">
-                                      <div>{item.meetingName}</div>
-                                      {item.excludedReason === 'before_join' && (
-                                        <div className="text-[12px] text-[#64748B]">Sebelum bergabung</div>
-                                      )}
-                                      {item.excludedReason === 'excluded' && (
-                                        <div className="text-[12px] text-[#64748B]">Dikecualikan</div>
-                                      )}
-                                    </td>
-                                    <td className="py-2 px-3 text-[#4A607A] whitespace-nowrap">
-                                      {formatMeetingDateShort(item.date)}
-                                    </td>
-                                    <td className="py-2 px-3 text-[#4A607A] whitespace-nowrap">
-                                      {item.sifat === 'wajib' ? 'Wajib' : 'Tidak Wajib'}
-                                    </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-[#0F2544]">
-                                      {lbl.attendanceText}
-                                    </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-[#0F2544]">
-                                      {lbl.activenessText}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                              <tr className="bg-[#F4F7FA] border-t border-[#DCE3EC] font-semibold text-[12px]">
-                                <td colSpan={3} className="py-2 px-3 text-[#334E68]">
-                                  Subtotal {grp.groupTitle} ({grp.countedCount} dihitung · informasi)
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-[#0F2544]">
-                                  {grp.subtotalAttendance !== null ? formatNumId(grp.subtotalAttendance) : '-'}
-                                </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-[#0F2544]">
-                                  {grp.subtotalActiveness !== null ? formatNumId(grp.subtotalActiveness) : '-'}
-                                </td>
-                              </tr>
-                            </tbody>
-                          ))}
-                        </table>
-                      </div>
-                    )}
-
-                    <div className="p-3.5 rounded-xl bg-[#F4F7FA] border border-[#DCE3EC] space-y-1.5 text-[13px] text-[#0F2544]">
-                      <p>
-                        Jumlah pertemuan yang dihitung:{' '}
-                        <strong className="font-mono tabular-nums">{detail.countedCount}</strong>
-                      </p>
-                      <p className="font-mono text-[12px] text-[#334E68] break-words">
-                        Kehadiran: {detail.attendanceFormula}
-                      </p>
-                      <p className="font-mono text-[12px] text-[#334E68] break-words">
-                        Keaktifan: {detail.activenessFormula}
-                      </p>
-                      <p className="font-mono text-[12px] font-semibold text-[#0F2544] break-words">
-                        Komponen: {detail.componentFormula}
-                      </p>
-                      <p className="pt-1.5 border-t border-[#DCE3EC] text-[12px] text-[#64748B]">
-                        Keterangan simbol: <strong>0*</strong> = wajib tanpa data (dihitung 0);{' '}
-                        <strong>-</strong> = tidak dihitung (tidak hadir pada pertemuan tidak wajib atau bukan peserta).
-                        Subtotal kelompok hanya sebagai informasi; nilai akhir dihitung dari gabungan seluruh pertemuan.
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
           )}
         </section>

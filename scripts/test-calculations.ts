@@ -43,6 +43,18 @@ import {
   parseGrandScore,
   stripKpiMessagesFromMonths,
 } from '../src/lib/kpiDetailUtils';
+import {
+  buildCompetenceMatrix,
+  buildKpiFlatAttendanceRows,
+  buildKpiFlatItemRows,
+  buildKpiRecapRows,
+  classifyPeerScoreTags,
+  formatBelowThresholdText,
+  formatFormulaNumbersMax2,
+  formatMax2TruncId,
+  formatThresholdMinText,
+  prepareVisibleAttendance,
+} from '../src/lib/raportPdfHelpers';
 import type {
   AdminMember,
   AttendanceEvent,
@@ -1383,6 +1395,213 @@ function testKpiMessagesIndonesianAndPublishMerge() {
   console.log('✓ Bahasa Indonesia, pesan lembar KPI, pencocokan atasan, strip privasi, dedup superiorNote, & gabung/acak terbit');
 }
 
+function testRaportPdfHelpers() {
+  // 1. Maksimal 2 desimal tanpa pembulatan ke atas & tanpa nol buntut
+  assert.equal(formatMax2TruncId(8.952), '8,95');
+  assert.equal(formatMax2TruncId(8.363666667), '8,36');
+  assert.equal(formatMax2TruncId(9.002), '9');
+  assert.equal(formatMax2TruncId('85.00'), '85');
+  assert.equal(formatMax2TruncId('84.50'), '84,5');
+  assert.equal(formatMax2TruncId('8,999'), '8,99');
+  assert.equal(formatMax2TruncId(0), '0');
+  assert.equal(formatMax2TruncId('Target 100%'), 'Target 100%'); // verbatim non-numeric
+  assert.equal(formatMax2TruncId(''), '—');
+  assert.equal(
+    formatFormulaNumbersMax2('(87,720 × 33,33%) + (90,00 × 33,33%) = 87,579'),
+    '(87,72 × 33,33%) + (90 × 33,33%) = 87,57'
+  );
+
+  // 2. Batas predikat berupa teks Indonesia (bukan simbol >= atau <)
+  assert.equal(formatThresholdMinText(90), '90 ke atas');
+  assert.equal(formatThresholdMinText(85.5), '85,5 ke atas');
+  assert.equal(formatBelowThresholdText(60), 'di bawah 60');
+
+  // 3. Rekap, item KPI, matriks Kompetensi (gabung jika sama, pisah jika indikator/bobot/target beda)
+  const kpiMonths: KpiMemberDetails['months'] = {
+    '2026-10': {
+      monthKey: '2026-10',
+      kpi: {
+        key: 'kpi',
+        title: 'KPI',
+        bobotKomponen: '50%',
+        rows: [{ item: 'KPI A', uraian: 'Step 1', bobotItem: '', goals: '100%', achieved: '90%', skor: '9.00', statusHadir: '' }],
+        total: { label: 'Total KPI', bobotKomponen: '50%', uraian: '', goals: '', achieved: '', skor: '4.50' },
+      },
+      competences: {
+        key: 'competences',
+        title: 'Kompetensi',
+        bobotKomponen: '30%',
+        rows: [
+          { item: 'Komunikasi', uraian: 'Lapor tepat waktu', bobotItem: '15%', goals: '5', achieved: '4.00', skor: '8.00', statusHadir: '' },
+          { item: 'Disiplin', uraian: 'Hadir tepat waktu', bobotItem: '15%', goals: '5', achieved: '5', skor: '10', statusHadir: '' },
+        ],
+        total: { label: 'Total Kompetensi', bobotKomponen: '30%', uraian: '', goals: '', achieved: '', skor: '2.70' },
+      },
+      attendance: {
+        key: 'attendance',
+        title: 'Attendance',
+        bobotKomponen: '20%',
+        rows: [{ item: 'Rapat Divisi', uraian: '', bobotItem: '', goals: '', achieved: '', skor: '', statusHadir: 'Present' }],
+        total: { label: 'Total', bobotKomponen: '20%', uraian: '', goals: '', achieved: '', skor: '2.00' },
+      },
+      grandScoreRaw: '8.952',
+      grandScoreLabel: 'Grand Score',
+      grandScoreNumeric: 8.952,
+      monthlyScore: 89.52,
+    },
+    '2026-11': {
+      monthKey: '2026-11',
+      kpi: {
+        key: 'kpi',
+        title: 'KPI',
+        bobotKomponen: '50%',
+        rows: [{ item: 'KPI A', uraian: 'Step 2', bobotItem: '', goals: '100%', achieved: '85%', skor: '8.50', statusHadir: '' }],
+        total: { label: 'Total KPI', bobotKomponen: '50%', uraian: '', goals: '', achieved: '', skor: '4.25' },
+      },
+      competences: {
+        key: 'competences',
+        title: 'Kompetensi',
+        bobotKomponen: '30%',
+        rows: [
+          // Identik dengan Okt -> harus digabung 1 baris
+          { item: 'Komunikasi', uraian: 'Lapor tepat waktu', bobotItem: '15%', goals: '5', achieved: '5.00', skor: '9.559', statusHadir: '' },
+          // Target berubah dari 5 menjadi 4 -> harus dipisah jadi baris berbeda!
+          { item: 'Disiplin', uraian: 'Hadir tepat waktu', bobotItem: '15%', goals: '4', achieved: '4', skor: '9.0', statusHadir: '' },
+        ],
+        total: { label: 'Total Kompetensi', bobotKomponen: '30%', uraian: '', goals: '', achieved: '', skor: '2.65' },
+      },
+      attendance: {
+        key: 'attendance',
+        title: 'Attendance',
+        bobotKomponen: '20%',
+        rows: [{ item: 'Rapat Dept', uraian: '', bobotItem: '', goals: '', achieved: '', skor: '', statusHadir: 'Excused' }],
+        total: { label: 'Total', bobotKomponen: '20%', uraian: '', goals: '', achieved: '', skor: '1.80' },
+      },
+      grandScoreRaw: '8.363666667',
+      grandScoreLabel: 'Grand Score',
+      grandScoreNumeric: 8.363666667,
+      monthlyScore: 83.63,
+    },
+  };
+  const sortedMonths = Object.values(kpiMonths).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  const recap = buildKpiRecapRows(sortedMonths);
+  assert.equal(recap.length, 2);
+  assert.equal(recap[0].grandScore, '8,95');
+  assert.equal(recap[1].grandScore, '8,36');
+  assert.equal(recap[0].kpiTotal, '4,5');
+  assert.equal(recap[0].attTotal, '2');
+
+  const items = buildKpiFlatItemRows(sortedMonths);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].skor, '9');
+  assert.equal(items[1].skor, '8,5');
+
+  const matrix = buildCompetenceMatrix(sortedMonths);
+  assert.equal(matrix.monthCols.length, 2);
+  assert.equal(matrix.rows.length, 3); // Komunikasi digabung (1), Disiplin dipisah karena target 5 vs 4 (2)
+  const komRow = matrix.rows.find((r) => r.aspek === 'Komunikasi');
+  assert.ok(komRow);
+  assert.equal(komRow.byMonth['2026-10'].achieved, '4');
+  assert.equal(komRow.byMonth['2026-10'].skor, '8');
+  assert.equal(komRow.byMonth['2026-11'].achieved, '5');
+  assert.equal(komRow.byMonth['2026-11'].skor, '9,55');
+
+  const flatAtt = buildKpiFlatAttendanceRows(sortedMonths, (s) => (s === 'Present' ? 'Hadir' : s === 'Excused' ? 'Izin' : s || ''));
+  assert.deepEqual(
+    flatAtt.map((a) => ({ m: a.monthShort, item: a.item, status: a.statusHadir })),
+    [
+      { m: 'Okt 2026', item: 'Rapat Divisi', status: 'Hadir' },
+      { m: 'Nov 2026', item: 'Rapat Dept', status: 'Izin' },
+    ]
+  );
+
+  // 4. Kehadiran & Keaktifan: sembunyikan acara kosong (GTC x YQ), kolom Tanggal jika semua kosong, & legenda simbol kondisional
+  const attInfo = prepareVisibleAttendance({
+    mode: 'meetings',
+    memberCategory: 'staf',
+    memberEventIds: ['e1', 'e2'],
+    memberEventNames: ['Aku Pintar 1', 'GTC x YQ'],
+    groups: [
+      {
+        groupId: 'ev:e1',
+        groupTitle: 'Aku Pintar 1',
+        groupType: 'program',
+        items: [
+          {
+            meetingId: 'm1',
+            meetingName: 'Rapat 1',
+            date: '',
+            sifat: 'wajib',
+            jenis: 'event',
+            eventNames: ['Aku Pintar 1'],
+            present: true,
+            attendanceValue: 90,
+            activenessValue: 80,
+            attendanceMissingZero: false,
+            activenessMissingZero: false,
+            counted: true,
+            excluded: false,
+          },
+        ],
+        countedCount: 1,
+        subtotalAttendance: 90,
+        subtotalActiveness: 80,
+      },
+      {
+        groupId: 'ev:e2',
+        groupTitle: 'GTC x YQ',
+        groupType: 'projek',
+        items: [],
+        countedCount: 0,
+        subtotalAttendance: null,
+        subtotalActiveness: null,
+      },
+    ],
+    countedCount: 1,
+    attendanceSum: 90,
+    activenessSum: 80,
+    attendanceAvg: 90,
+    activenessAvg: 80,
+    componentScore: 85,
+    attendanceFormula: '90 / 1 = 90',
+    activenessFormula: '80 / 1 = 80',
+    componentFormula: '(90 + 80) / 2 = 85',
+  });
+  assert.equal(attInfo.visibleGroups.length, 1);
+  assert.deepEqual(attInfo.visibleEventNames, ['Aku Pintar 1']);
+  assert.equal(attInfo.showDateCol, false);
+  assert.equal(attInfo.hasZeroStar, false);
+  assert.equal(attInfo.hasDash, false);
+
+  // 5. Penilaian Sejawat: 3 tertinggi & 3 terendah, skor seri dapat penanda identik
+  const peerRes = classifyPeerScoreTags([
+    { id: 'q1', label: 'Q1', average: 5, count: 3 },
+    { id: 'q2', label: 'Q2', average: 4.8, count: 3 },
+    { id: 'q3', label: 'Q3', average: 4.8, count: 3 },
+    { id: 'q4', label: 'Q4', average: 4.2, count: 3 },
+    { id: 'q5', label: 'Q5', average: 3.9, count: 3 },
+    { id: 'q6', label: 'Q6', average: 3.5, count: 3 },
+    { id: 'q7', label: 'Q7', average: 3.5, count: 3 },
+  ]);
+  assert.equal(peerRes.tagsById.get('q1'), 'highest');
+  assert.equal(peerRes.tagsById.get('q2'), 'highest');
+  assert.equal(peerRes.tagsById.get('q3'), 'highest');
+  assert.equal(peerRes.tagsById.get('q4'), 'none');
+  assert.equal(peerRes.tagsById.get('q5'), 'lowest');
+  assert.equal(peerRes.tagsById.get('q6'), 'lowest');
+  assert.equal(peerRes.tagsById.get('q7'), 'lowest');
+
+  // Semua nilai sama -> tidak ada penanda
+  const sameRes = classifyPeerScoreTags([
+    { id: 'a', label: 'A', average: 4.5, count: 2 },
+    { id: 'b', label: 'B', average: 4.5, count: 2 },
+  ]);
+  assert.equal(sameRes.hasHighest, false);
+  assert.equal(sameRes.hasLowest, false);
+
+  console.log('✓ Helper PDF raport: maks 2 desimal tanpa pembulatan, teks batas predikat, matriks Kompetensi, visibilitas acara/tanggal/simbol, & penanda seri Penilaian Sejawat');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -1400,4 +1619,5 @@ testKpiSummaryMergeNonDestructiveAndDetailProtection();
 testKpiDetailCsvParsingAndGrandScore();
 testKpiAttendanceDynamicPerMemberAndIsolated();
 testKpiMessagesIndonesianAndPublishMerge();
+testRaportPdfHelpers();
 console.log('\nSemua tes unit lulus!');
