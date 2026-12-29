@@ -646,8 +646,9 @@ export function buildPublishedSnapshot(params: {
   branding: AppBranding;
   existing?: PublishedRaport;
   publishedBy: string;
+  hasKpiDetails?: boolean;
 }): Omit<PublishedRaport, 'publishedAt'> {
-  const { computed, period, config, branding, existing, publishedBy } = params;
+  const { computed, period, config, branding, existing, publishedBy, hasKpiDetails } = params;
   const hasEmail = Boolean(
     computed.member.email?.trim() &&
       /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(computed.member.email.trim())
@@ -669,6 +670,7 @@ export function buildPublishedSnapshot(params: {
     version: (existing?.version ?? 0) + 1,
     kpiScore: computed.kpiScore,
     kpiMonthly: cleanKpiMonthlySnapshot(computed.kpiMonthly),
+    hasKpiDetails: Boolean(hasKpiDetails),
     attendanceRaw: computed.attendanceRaw,
     activenessRaw: computed.activenessRaw,
     attendanceComponent: computed.attendanceComponent,

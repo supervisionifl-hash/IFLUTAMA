@@ -363,10 +363,66 @@ export interface RaportConfig {
   updatedAt?: Timestamp;
 }
 
+export type KpiComponentKey = 'kpi' | 'competences' | 'attendance';
+
+export interface KpiDetailRow {
+  item: string;
+  uraian: string;
+  bobotItem: string;
+  goals: string;
+  achieved: string;
+  skor: string;
+  statusHadir: string;
+}
+
+export interface KpiDetailTotalRow {
+  label: string;
+  bobotKomponen: string;
+  uraian: string;
+  goals: string;
+  achieved: string;
+  skor: string;
+}
+
+export interface KpiComponentSection {
+  key: KpiComponentKey;
+  title: string;
+  bobotKomponen: string;
+  rows: KpiDetailRow[];
+  total: KpiDetailTotalRow | null;
+}
+
+export interface KpiMonthDetail {
+  monthKey: string;
+  kpi: KpiComponentSection;
+  competences: KpiComponentSection;
+  attendance: KpiComponentSection;
+  grandScoreRaw: string;
+  grandScoreLabel: string;
+  grandScoreNumeric: number | null;
+  monthlyScore: number | null;
+  importedAt?: string;
+}
+
+export interface KpiMemberDetails {
+  memberId: string;
+  months: Record<string, KpiMonthDetail>;
+  updatedAt?: Timestamp;
+}
+
+export interface PublishedKpiDetails {
+  codeHash: string;
+  memberId: string;
+  periodId: string;
+  months: Record<string, KpiMonthDetail>;
+  updatedAt?: Timestamp;
+}
+
 export interface RaportInput {
   memberId: string;
   kpiScore: number | null;
   kpiMonthly?: Record<string, number | null>;
+  kpiDetailMonths?: string[];
   kpiNote: string;
   attendanceScore: number | null;
   activenessScore: number | null;
@@ -433,6 +489,7 @@ export interface PublishedRaport {
   // Frozen snapshot values
   kpiScore: number | null;
   kpiMonthly?: Record<string, number | null>;
+  hasKpiDetails?: boolean;
   attendanceRaw: number | null;
   activenessRaw: number | null;
   attendanceComponent: number | null;
@@ -476,9 +533,16 @@ export interface ParsedKpiCsvRow {
   nilai_kpi: string;
   catatan_atasan: string;
   parsedScore: number | null;
+  directScore?: number | null;
   monthlyValues?: Record<string, number | null>;
   filledMonthLabels?: string[];
   matchedMemberId?: string;
+  matchedMemberName?: string;
+  matchedDepartment?: string;
+  detailConflictMonths?: string[];
+  prevKpiScore?: number | null;
+  prevMonthlyValues?: Record<string, number | null>;
+  prevNote?: string;
   errors: string[];
   warnings: string[];
 }

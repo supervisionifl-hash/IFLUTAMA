@@ -28,10 +28,21 @@ import {
   detectMemberLevel,
   getIncludeAllCandidates,
 } from '../src/lib/rankingUtils';
+import {
+  buildDepartmentKpiStatusMatrix,
+  grandScoreToMonthlyKpi,
+  matchMemberForDepartment,
+  mergeSummaryKpiInput,
+  normalizeMemberName,
+  parseAndValidateKpiDetailCsv,
+  parseAndValidateKpiSummaryCsv,
+  parseGrandScore,
+} from '../src/lib/kpiDetailUtils';
 import type {
   AdminMember,
   AttendanceEvent,
   AttendanceMeeting,
+  KpiMemberDetails,
   Period,
   PublishedRaport,
   RankingConfig,
@@ -851,6 +862,290 @@ function testIncludeAllRankingsRule() {
   console.log('✓ Ikutkan Semua: menyertakan dikecualikan/belum lengkap bernilai akhir, tidak_dinilai & null tetap dikecualikan, ED tetap hanya di Anggota Terbaik');
 }
 
+function testKpiNameNormalizationAndMatching() {
+  assert.equal(normalizeMemberName("  Siti   Nur\u2019aini  \u201CPro\u201D "), `siti nur'aini "pro"`);
+
+  const m1 = makeMember({ id: 'h1', code: 'AAAA-BBBB-CCCC', name: "Siti Nur'aini", department: 'HRD' });
+  const m2 = makeMember({ id: 'h2', code: 'DDDD-EEEE-FFFF', name: 'Budi Santoso', department: 'HRD' });
+  const m3 = makeMember({ id: 'h3', code: 'GGGG-HHHH-JJJJ', name: 'Budi Santoso', department: 'HRD' }); // ganda dalam dept
+  const m4 = makeMember({ id: 'm1', code: 'KKKK-LLLL-MMMM', name: 'Rina Media', department: 'Media' });
+  const m5 = makeMember({ id: 'm2', code: 'NNNN-PPPP-QQQQ', name: 'Dedi Ganda', department: 'HRD' });
+  const m6 = makeMember({ id: 'm3', code: 'RRRR-SSSS-TTTT', name: 'Dedi Ganda', department: 'Media' }); // ganda lintas dept
+  const all = [m1, m2, m3, m4, m5, m6];
+
+  // Cocok nama beda spasi ganda, huruf besar, dan tanda petik keriting
+  const okName = matchMemberForDepartment({
+    rawCode: '',
+    rawName: '  SITI   NUR\u2019AINI ',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.equal(okName.member?.id, 'h1');
+  assert.equal(okName.error, undefined);
+
+  // Prioritas kode untuk membedakan nama ganda
+  const okCode = matchMemberForDepartment({
+    rawCode: 'dddd-eeee-ffff',
+    rawName: 'Budi Santoso',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.equal(okCode.member?.id, 'h2');
+
+  // Nama tidak dikenal
+  const unknown = matchMemberForDepartment({
+    rawCode: '',
+    rawName: 'Orang Asing',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.ok(unknown.error?.includes('tidak dikenal'));
+
+  // Nama ganda dalam departemen
+  const dupInDept = matchMemberForDepartment({
+    rawCode: '',
+    rawName: 'Budi Santoso',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.ok(dupInDept.error?.includes('ganda di departemen'));
+
+  // Nama ganda lintas departemen
+  const dupCross = matchMemberForDepartment({
+    rawCode: '',
+    rawName: 'Dedi Ganda',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.ok(dupCross.error?.includes('lintas departemen'));
+
+  // Anggota departemen lain ditolak
+  const wrongDept = matchMemberForDepartment({
+    rawCode: '',
+    rawName: 'Rina Media',
+    allMembers: all,
+    selectedDepartment: 'HRD',
+  });
+  assert.ok(wrongDept.error?.includes('berasal dari departemen'));
+
+  console.log('✓ KPI: normalisasi nama & pencocokan per departemen (kode prioritas, ganda, lintas dept, tak dikenal)');
+}
+
+function testKpiSummaryMergeNonDestructiveAndDetailProtection() {
+  const m1 = makeMember({ id: 'h1', code: 'AAAA-BBBB-CCCC', name: 'Ani HRD', department: 'HRD' });
+  const m2 = makeMember({ id: 'h2', code: 'DDDD-EEEE-FFFF', name: 'Bima HRD', department: 'HRD' });
+  const mOther = makeMember({ id: 'm1', code: 'GGGG-HHHH-JJJJ', name: 'Cici Media', department: 'Media' });
+
+  const existingInputs: Record<string, RaportInput> = {
+    h1: {
+      memberId: 'h1',
+      kpiScore: 80,
+      kpiMonthly: { '2026-10': 85, '2026-11': 75 },
+      kpiDetailMonths: ['2026-10'],
+      kpiNote: 'Catatan lama tetap aman',
+      attendanceScore: null,
+      activenessScore: null,
+    },
+  };
+  const existingDetails: Record<string, KpiMemberDetails> = {
+    h1: {
+      memberId: 'h1',
+      months: {
+        '2026-10': {
+          monthKey: '2026-10',
+          kpi: { key: 'kpi', title: 'Key Performance Indicators', bobotKomponen: '50%', rows: [], total: null },
+          competences: { key: 'competences', title: 'Competences', bobotKomponen: '30%', rows: [], total: null },
+          attendance: { key: 'attendance', title: 'Attendance', bobotKomponen: '20%', rows: [], total: null },
+          grandScoreRaw: '8.5',
+          grandScoreLabel: 'Grand Score',
+          grandScoreNumeric: 8.5,
+          monthlyScore: 85,
+        },
+      },
+    },
+  };
+
+  // CSV tanpa kolom kode, sel kpi_nov_2026 & catatan_atasan kosong, ada konflik di 2026-10
+  const csv = [
+    'nama,kpi_okt_2026,kpi_nov_2026,catatan_atasan',
+    'Ani HRD,70,,',
+    'Cici Media,90,90,Salah dept',
+  ].join('\n');
+
+  const preview = parseAndValidateKpiSummaryCsv({
+    rawText: csv,
+    allMembers: [m1, m2, mOther],
+    selectedDepartment: 'HRD',
+    periodName: 'Q4 2026',
+    existingInputs,
+    existingDetails,
+  });
+
+  assert.equal(preview.matchedCount, 1);
+  assert.equal(preview.missingMembers.length, 1);
+  assert.equal(preview.missingMembers[0].id, 'h2'); // Bima HRD tidak ada di CSV
+  assert.equal(preview.errorCount, 1); // Cici Media lintas dept
+  assert.equal(preview.detailConflicts.length, 1);
+  assert.equal(preview.detailConflicts[0].monthKey, '2026-10');
+
+  // Merge TANPA konfirmasi timpa -> 2026-10 (detail), 2026-11 (kosong), dan catatan lama tetap terjaga
+  const safeMerge = mergeSummaryKpiInput({
+    row: preview.rows[0],
+    prev: existingInputs.h1,
+    overwriteDetailMonths: false,
+    existingDetailMonths: ['2026-10'],
+  });
+  assert.equal(safeMerge.kpiMonthly['2026-10'], 85);
+  assert.equal(safeMerge.kpiMonthly['2026-11'], 75);
+  assert.equal(safeMerge.kpiNote, 'Catatan lama tetap aman');
+  assert.deepEqual(safeMerge.kpiDetailMonths, ['2026-10']);
+
+  // Merge DENGAN konfirmasi timpa -> 2026-10 ditimpa, 2026-11 & catatan tetap aman
+  const overwriteMerge = mergeSummaryKpiInput({
+    row: preview.rows[0],
+    prev: existingInputs.h1,
+    overwriteDetailMonths: true,
+    existingDetailMonths: ['2026-10'],
+  });
+  assert.equal(overwriteMerge.kpiMonthly['2026-10'], 70);
+  assert.equal(overwriteMerge.kpiMonthly['2026-11'], 75);
+  assert.equal(overwriteMerge.kpiNote, 'Catatan lama tetap aman');
+  assert.equal(overwriteMerge.kpiScore, 72.5);
+  assert.deepEqual(overwriteMerge.overwrittenDetailMonths, ['2026-10']);
+
+  console.log('✓ KPI ringkas: impor non-destruktif, perlindungan bulan ber-rincian, & daftar anggota dept yang belum ada');
+}
+
+function testKpiDetailCsvParsingAndGrandScore() {
+  // Grand Score: 0 -> 0, blank -> null (tidak dihitung), 8.45 -> 84.50
+  assert.deepEqual(parseGrandScore('0'), { value: 0 });
+  assert.deepEqual(parseGrandScore('   '), { value: null });
+  assert.equal(grandScoreToMonthlyKpi(0), 0);
+  assert.equal(grandScoreToMonthlyKpi(null), null);
+  assert.equal(grandScoreToMonthlyKpi(8.45), 84.5);
+
+  const m1 = makeMember({ id: 'h1', name: "Ani Nur'aini", department: 'HRD' });
+  const m2 = makeMember({ id: 'h2', name: 'Budi HRD', department: 'HRD' });
+
+  const csv = [
+    'nama,bulan,komponen,bobot_komponen,tipe,item,uraian,bobot_item,goals,achieved,skor,status_hadir',
+    '"Ani   Nur\u2019aini",2026-10,Key Performance Indicators,50%,rincian,"KPI 1, ""Utama""","Baris 1\nBaris 2, lengkap",,100%,95%,9.5,',
+    'Ani Nur\'aini,2026-10,Key Performance Indicators,50%,total,Total KPI,,,,95%,4.75,',
+    'Ani Nur\'aini,2026-10,Competences,30%,rincian,Komunikasi,Aktif di rapat,15%,4,4,8,',
+    'Ani Nur\'aini,2026-10,Competences,30%,total,Total Competences,,,,4,2.40,',
+    'Ani Nur\'aini,2026-10,Attendance,20%,rincian,Rapat Umum,,,,, ,Present',
+    'Ani Nur\'aini,2026-10,Attendance,20%,rincian,Evaluasi,,,,, ,Excused',
+    'Ani Nur\'aini,2026-10,Attendance,20%,total,Total Attendance,,,,,1.30,',
+    'Ani Nur\'aini,2026-10,Grand Score,,total,Grand Score,,,,,8.45,',
+    // Grand Score = 0 harus tetap terhitung 0 (bukan null!)
+    'Budi HRD,2026-10,Grand Score,,total,Grand Score,,,,,0,',
+    // Grand Score kosong -> monthlyScore null (tidak ikut rata-rata)
+    'Budi HRD,2026-11,Grand Score,,total,Grand Score,,,,,,',
+  ].join('\n');
+
+  const existingDetails: Record<string, KpiMemberDetails> = {
+    h1: {
+      memberId: 'h1',
+      months: {
+        '2026-10': {
+          monthKey: '2026-10',
+          kpi: { key: 'kpi', title: 'KPI', bobotKomponen: '50%', rows: [], total: null },
+          competences: { key: 'competences', title: 'Competences', bobotKomponen: '30%', rows: [], total: null },
+          attendance: { key: 'attendance', title: 'Attendance', bobotKomponen: '20%', rows: [], total: null },
+          grandScoreRaw: '7.00',
+          grandScoreLabel: 'Grand Score',
+          grandScoreNumeric: 7,
+          monthlyScore: 70,
+        },
+        '2026-09': {
+          monthKey: '2026-09',
+          kpi: { key: 'kpi', title: 'KPI', bobotKomponen: '50%', rows: [], total: null },
+          competences: { key: 'competences', title: 'Competences', bobotKomponen: '30%', rows: [], total: null },
+          attendance: { key: 'attendance', title: 'Attendance', bobotKomponen: '20%', rows: [], total: null },
+          grandScoreRaw: '8.00',
+          grandScoreLabel: 'Grand Score',
+          grandScoreNumeric: 8,
+          monthlyScore: 80,
+        },
+      },
+    },
+  };
+
+  const res = parseAndValidateKpiDetailCsv({
+    rawText: csv,
+    allMembers: [m1, m2],
+    selectedDepartment: 'HRD',
+    existingInputs: {},
+    existingDetails,
+  });
+
+  assert.equal(res.errorCount, 0, JSON.stringify(res.allErrors));
+  assert.equal(res.matchedCount, 2);
+  assert.equal(res.entries.length, 3);
+
+  const aniOct = res.entries.find((e) => e.memberId === 'h1' && e.monthKey === '2026-10');
+  assert.ok(aniOct);
+  assert.equal(aniOct.isReplace, true);
+  assert.equal(aniOct.oldMonthlyScore, 70);
+  assert.equal(aniOct.newMonthlyScore, 84.5);
+  assert.equal(aniOct.detail.grandScoreRaw, '8.45');
+  assert.equal(aniOct.detail.kpi.rows[0].item, 'KPI 1, "Utama"');
+  assert.equal(aniOct.detail.kpi.rows[0].uraian, 'Baris 1\nBaris 2, lengkap');
+  assert.equal(aniOct.detail.kpi.total?.skor, '4.75');
+  assert.equal(aniOct.detail.competences.rows[0].bobotItem, '15%');
+  assert.equal(aniOct.detail.attendance.rows[0].statusHadir, 'Present');
+  assert.equal(aniOct.detail.attendance.rows[1].statusHadir, 'Excused');
+
+  const budiOct = res.entries.find((e) => e.memberId === 'h2' && e.monthKey === '2026-10');
+  assert.ok(budiOct);
+  assert.equal(budiOct.isReplace, false);
+  assert.equal(budiOct.detail.grandScoreRaw, '0');
+  assert.equal(budiOct.detail.grandScoreNumeric, 0);
+  assert.equal(budiOct.newMonthlyScore, 0);
+
+  const budiNov = res.entries.find((e) => e.memberId === 'h2' && e.monthKey === '2026-11');
+  assert.ok(budiNov);
+  assert.equal(budiNov.detail.grandScoreNumeric, null);
+  assert.equal(budiNov.newMonthlyScore, null);
+
+  // Matriks status departemen × bulan membedakan Rincian (R) vs Ringkas (S)
+  const matrix = buildDepartmentKpiStatusMatrix({
+    members: [m1, m2],
+    periodName: 'Q4 2026',
+    inputs: {
+      h1: {
+        memberId: 'h1',
+        kpiScore: 80,
+        kpiMonthly: { '2026-10': 84.5, '2026-11': 76 },
+        kpiDetailMonths: ['2026-10'],
+        kpiNote: '',
+        attendanceScore: null,
+        activenessScore: null,
+      },
+      h2: {
+        memberId: 'h2',
+        kpiScore: 0,
+        kpiMonthly: { '2026-10': 0 },
+        kpiDetailMonths: [],
+        kpiNote: '',
+        attendanceScore: null,
+        activenessScore: null,
+      },
+    },
+    details: existingDetails,
+  });
+  assert.equal(matrix.length, 1);
+  const octCell = matrix[0].cells.find((c) => c.monthKey === '2026-10');
+  const novCell = matrix[0].cells.find((c) => c.monthKey === '2026-11');
+  assert.equal(octCell?.detailCount, 1);
+  assert.equal(octCell?.summaryOnlyCount, 1);
+  assert.equal(octCell?.filledCount, 2);
+  assert.equal(novCell?.detailCount, 0);
+  assert.equal(novCell?.summaryOnlyCount, 1);
+
+  console.log('✓ KPI rincian CSV: koma/kutip/baris baru verbatim, Grand Score 0 vs kosong, ×10, isReplace, & matriks status dept');
+}
+
 testBaseAttendanceSpec();
 testC1JoinDate();
 testC2Excluded();
@@ -863,4 +1158,7 @@ testLoginLogDocId();
 testLevelDetectionStrict();
 testRankingsCoreCategoriesAndRules();
 testIncludeAllRankingsRule();
+testKpiNameNormalizationAndMatching();
+testKpiSummaryMergeNonDestructiveAndDetailProtection();
+testKpiDetailCsvParsingAndGrandScore();
 console.log('\nSemua tes unit lulus!');

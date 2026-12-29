@@ -680,6 +680,30 @@
         "transforms",
         "updatedAt"
       ]
+    },
+    "KpiMemberDetails": {
+      "title": "KpiMemberDetails",
+      "description": "Rincian KPI per bulan (KPI 50%, Competences 30%, Attendance 20%, Grand Score verbatim dari CSV) untuk satu anggota. Khusus Admin.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "months": { "type": "object", "description": "Peta bulan YYYY-MM ke objek KpiMonthDetail (maks 36 bulan)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "months", "updatedAt"]
+    },
+    "PublishedKpiDetails": {
+      "title": "PublishedKpiDetails",
+      "description": "Snapshot rincian KPI terbit khusus per anggota berdasarkan SHA-256 codeHash. Get tunggal oleh anggota pemilik/admin, list dan write khusus Admin.",
+      "type": "object",
+      "properties": {
+        "codeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "months": { "type": "object", "description": "Peta bulan YYYY-MM ke objek KpiMonthDetail (maks 36 bulan)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeHash", "memberId", "periodId", "months", "updatedAt"]
     }
   },
   "firestore": {
@@ -758,6 +782,14 @@
     "/periods/{periodId}/member_rankings/{codeHash}": {
       "schema": { "$ref": "#/entities/MemberRankingSnapshot" },
       "description": "Snapshot peringkat terbit per anggota (get dengan codeHash valid; list dan write khusus Admin)."
+    },
+    "/periods/{periodId}/kpi_details/{memberId}": {
+      "schema": { "$ref": "#/entities/KpiMemberDetails" },
+      "description": "Rincian KPI per bulan versi draf/kerja (khusus Admin)."
+    },
+    "/periods/{periodId}/published_kpi_details/{codeHash}": {
+      "schema": { "$ref": "#/entities/PublishedKpiDetails" },
+      "description": "Snapshot rincian KPI terbit per anggota (get tunggal dengan codeHash valid; list dan write khusus Admin)."
     }
   }
 }

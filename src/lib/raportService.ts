@@ -22,6 +22,7 @@ import {
   writeVersionedCache,
 } from './localCache';
 import {
+  computeKpiMonthlyAverage,
   DEFAULT_BRANDING,
   DEFAULT_RAPORT_CONFIG,
   resolveLogoDisplayConfig,
@@ -41,7 +42,10 @@ import type {
   AppBranding,
   AttendanceEvent,
   AttendanceMeeting,
+  KpiMemberDetails,
+  KpiMonthDetail,
   MeetingAttendanceEntry,
+  PublishedKpiDetails,
   PublishedRaport,
   RaportAttachment,
   RaportConfig,
@@ -66,6 +70,17 @@ function sanitizeKpiMonthly(raw: unknown): Record<string, number | null> {
     }
   }
   return out;
+}
+
+function sanitizeKpiDetailMonths(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const set = new Set<string>();
+  for (const item of raw) {
+    if (typeof item === 'string' && isValidKpiMonthKey(item)) {
+      set.add(item);
+    }
+  }
+  return Array.from(set).sort();
 }
 
 function sanitizeAttachments(
@@ -286,6 +301,7 @@ export async function loadAllRaportInputs(periodId: string): Promise<Record<stri
         memberId: key,
         kpiScore: sanitizeScore(data.kpiScore),
         kpiMonthly: sanitizeKpiMonthly(data.kpiMonthly),
+        kpiDetailMonths: sanitizeKpiDetailMonths(data.kpiDetailMonths),
         kpiNote: typeof data.kpiNote === 'string' ? data.kpiNote : '',
         attendanceScore:
           typeof data.attendanceScore === 'number' && !Number.isNaN(data.attendanceScore)
@@ -318,6 +334,7 @@ export async function saveSingleRaportInput(
     memberId: input.memberId,
     kpiScore: sanitizeScore(input.kpiScore),
     kpiMonthly: sanitizeKpiMonthly(input.kpiMonthly),
+    kpiDetailMonths: sanitizeKpiDetailMonths(input.kpiDetailMonths),
     kpiNote: typeof input.kpiNote === 'string' ? input.kpiNote : '',
     attendanceScore: sanitizeScore(input.attendanceScore),
     activenessScore: sanitizeScore(input.activenessScore),
@@ -341,6 +358,7 @@ export async function batchUpsertKpiInputs(
     memberId: string;
     kpiScore: number | null;
     kpiMonthly?: Record<string, number | null>;
+    kpiDetailMonths?: string[];
     kpiNote: string;
   }>,
   existingInputs: Record<string, RaportInput>
@@ -351,6 +369,10 @@ export async function batchUpsertKpiInputs(
       memberId: r.memberId,
       kpiScore: sanitizeScore(r.kpiScore),
       kpiMonthly: r.kpiMonthly !== undefined ? sanitizeKpiMonthly(r.kpiMonthly) : sanitizeKpiMonthly(prev?.kpiMonthly),
+      kpiDetailMonths:
+        r.kpiDetailMonths !== undefined
+          ? sanitizeKpiDetailMonths(r.kpiDetailMonths)
+          : sanitizeKpiDetailMonths(prev?.kpiDetailMonths),
       kpiNote: typeof r.kpiNote === 'string' ? r.kpiNote : '',
       attendanceScore: sanitizeScore(prev?.attendanceScore),
       activenessScore: sanitizeScore(prev?.activenessScore),
@@ -377,6 +399,7 @@ export async function batchUpsertAttendanceInputs(
       memberId: r.memberId,
       kpiScore: sanitizeScore(prev?.kpiScore),
       kpiMonthly: sanitizeKpiMonthly(prev?.kpiMonthly),
+      kpiDetailMonths: sanitizeKpiDetailMonths(prev?.kpiDetailMonths),
       kpiNote: typeof prev?.kpiNote === 'string' ? prev.kpiNote : '',
       attendanceScore: sanitizeScore(r.attendanceScore),
       activenessScore: sanitizeScore(r.activenessScore),
@@ -389,6 +412,207 @@ export async function batchUpsertAttendanceInputs(
     await commitBatched(ops);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/raport_inputs`);
+  }
+}
+
+// ============================================================
+// KPI DETAIL BREAKDOWNS (ADMIN WORKING COPY + PUBLISHED SNAPSHOT)
+// ============================================================
+
+export async function loadAllKpiDetails(
+  periodId: string
+): Promise<Record<string, KpiMemberDetails>> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'periods', periodId, 'kpi_details'), limit(1000))
+    );
+    const map: Record<string, KpiMemberDetails> = {};
+    for (const d of snap.docs) {
+      const data = d.data() as KpiMemberDetails;
+      const key = data.memberId || d.id;
+      map[key] = {
+        memberId: key,
+        months: data.months && typeof data.months === 'object' ? data.months : {},
+        updatedAt: data.updatedAt,
+      };
+    }
+    return map;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `periods/${periodId}/kpi_details`);
+  }
+}
+
+/**
+ * Replaces ONLY the imported (memberId, monthKey) detail entries and updates
+ * the corresponding raport_inputs kpiMonthly, kpiDetailMonths, and kpiScore atomically.
+ * Existing months not in the import, kpiNote, attendance, and peer overrides are untouched.
+ */
+export async function batchUpsertKpiDetails(params: {
+  periodId: string;
+  entries: Array<{ memberId: string; monthKey: string; detail: KpiMonthDetail }>;
+  existingInputs: Record<string, RaportInput>;
+  existingDetails: Record<string, KpiMemberDetails>;
+}): Promise<void> {
+  const { periodId, entries, existingInputs, existingDetails } = params;
+  if (entries.length === 0) return;
+
+  const byMember = new Map<string, Array<{ monthKey: string; detail: KpiMonthDetail }>>();
+  for (const entry of entries) {
+    const list = byMember.get(entry.memberId) ?? [];
+    list.push({ monthKey: entry.monthKey, detail: entry.detail });
+    byMember.set(entry.memberId, list);
+  }
+
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  for (const [memberId, monthUpdates] of byMember.entries()) {
+    const prevDetail = existingDetails[memberId];
+    const nextMonths: Record<string, KpiMonthDetail> = { ...(prevDetail?.months ?? {}) };
+    const prevInput = existingInputs[memberId];
+    const nextMonthly: Record<string, number | null> = { ...sanitizeKpiMonthly(prevInput?.kpiMonthly) };
+    const detailMonthSet = new Set(sanitizeKpiDetailMonths(prevInput?.kpiDetailMonths));
+
+    for (const { monthKey, detail } of monthUpdates) {
+      nextMonths[monthKey] = detail;
+      detailMonthSet.add(monthKey);
+      if (detail.monthlyScore !== null && Number.isFinite(detail.monthlyScore)) {
+        nextMonthly[monthKey] = truncate2(detail.monthlyScore);
+      } else {
+        delete nextMonthly[monthKey];
+      }
+    }
+
+    const avgRes = computeKpiMonthlyAverage(nextMonthly);
+    const nextKpiScore = avgRes.count > 0 ? avgRes.average : null;
+
+    const detailRef = doc(db, 'periods', periodId, 'kpi_details', memberId);
+    const inputRef = doc(db, 'periods', periodId, 'raport_inputs', memberId);
+    const nextDetailPayload = {
+      memberId,
+      months: nextMonths,
+      updatedAt: serverTimestamp(),
+    };
+    const nextInputPayload = {
+      memberId,
+      kpiScore: sanitizeScore(nextKpiScore),
+      kpiMonthly: sanitizeKpiMonthly(nextMonthly),
+      kpiDetailMonths: Array.from(detailMonthSet).sort(),
+      kpiNote: typeof prevInput?.kpiNote === 'string' ? prevInput.kpiNote : '',
+      attendanceScore: sanitizeScore(prevInput?.attendanceScore),
+      activenessScore: sanitizeScore(prevInput?.activenessScore),
+      peerOverrideScore: sanitizeScore(prevInput?.peerOverrideScore),
+      individualAttachments: sanitizeAttachments(prevInput?.individualAttachments, 'individual'),
+      updatedAt: serverTimestamp(),
+    };
+
+    ops.push((batch) => {
+      batch.set(detailRef, nextDetailPayload);
+      batch.set(inputRef, nextInputPayload);
+    });
+  }
+
+  try {
+    await commitBatched(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/kpi_details`);
+  }
+}
+
+/** Removes specific months from kpi_details when admin confirms overwriting them via summary CSV. */
+export async function removeKpiDetailMonths(params: {
+  periodId: string;
+  removals: Array<{ memberId: string; monthKeys: string[] }>;
+  existingDetails: Record<string, KpiMemberDetails>;
+}): Promise<void> {
+  const { periodId, removals, existingDetails } = params;
+  const ops: Array<(batch: WriteBatch) => void> = [];
+
+  for (const { memberId, monthKeys } of removals) {
+    if (monthKeys.length === 0) continue;
+    const prev = existingDetails[memberId];
+    if (!prev?.months) continue;
+    const nextMonths: Record<string, KpiMonthDetail> = { ...prev.months };
+    let changed = false;
+    for (const mk of monthKeys) {
+      if (mk in nextMonths) {
+        delete nextMonths[mk];
+        changed = true;
+      }
+    }
+    if (!changed) continue;
+    const ref = doc(db, 'periods', periodId, 'kpi_details', memberId);
+    if (Object.keys(nextMonths).length === 0) {
+      ops.push((batch) => batch.delete(ref));
+    } else {
+      ops.push((batch) =>
+        batch.set(ref, {
+          memberId,
+          months: nextMonths,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+
+  if (ops.length === 0) return;
+  try {
+    await commitBatched(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/kpi_details`);
+  }
+}
+
+/** Fetches a member's own published KPI detail snapshot strictly by SHA-256 codeHash. */
+export async function fetchMemberPublishedKpiDetails(
+  periodId: string,
+  codeHash: string
+): Promise<PublishedKpiDetails | null> {
+  try {
+    const snap = await getDoc(doc(db, 'periods', periodId, 'published_kpi_details', codeHash));
+    if (!snap.exists()) return null;
+    const data = snap.data() as PublishedKpiDetails;
+    return {
+      codeHash: data.codeHash || codeHash,
+      memberId: data.memberId || '',
+      periodId: data.periodId || periodId,
+      months: data.months && typeof data.months === 'object' ? data.months : {},
+      updatedAt: data.updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Publishes or removes KPI detail snapshots alongside published_raports. */
+export async function syncPublishedKpiDetailsSnapshots(
+  periodId: string,
+  items: Array<{
+    codeHash: string;
+    memberId: string;
+    months?: Record<string, KpiMonthDetail>;
+  }>
+): Promise<void> {
+  if (items.length === 0) return;
+  const ops: Array<(batch: WriteBatch) => void> = [];
+  for (const item of items) {
+    const ref = doc(db, 'periods', periodId, 'published_kpi_details', item.codeHash);
+    if (item.months && Object.keys(item.months).length > 0) {
+      ops.push((batch) => {
+        batch.set(ref, {
+          codeHash: item.codeHash,
+          memberId: item.memberId,
+          periodId,
+          months: item.months,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    } else {
+      ops.push((batch) => batch.delete(ref));
+    }
+  }
+  try {
+    await commitBatched(ops);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `periods/${periodId}/published_kpi_details`);
   }
 }
 
@@ -454,7 +678,10 @@ export async function unpublishRaportSnapshot(
   codeHash: string
 ): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'periods', periodId, 'published_raports', codeHash));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'periods', periodId, 'published_raports', codeHash));
+    batch.delete(doc(db, 'periods', periodId, 'published_kpi_details', codeHash));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `periods/${periodId}/published_raports/${codeHash}`);
   }
@@ -488,7 +715,10 @@ export async function unpublishRaportSnapshotsWithProgress(
     const target = targets[i];
     onProgress?.({ done: i, total, currentName: target.memberName });
     try {
-      await deleteDoc(doc(db, 'periods', periodId, 'published_raports', target.codeHash));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'periods', periodId, 'published_raports', target.codeHash));
+      batch.delete(doc(db, 'periods', periodId, 'published_kpi_details', target.codeHash));
+      await batch.commit();
       succeeded.push(target);
     } catch (err) {
       failed.push({

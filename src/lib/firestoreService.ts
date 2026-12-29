@@ -192,17 +192,30 @@ async function buildMovePublishedRaportOps(
     seen.add(oldHash);
     const oldRaportRef = doc(db, 'periods', periodId, 'published_raports', oldHash);
     const oldRaportSnap = await getDoc(oldRaportRef);
-    if (oldRaportSnap.exists()) {
-      const oldRaportData = oldRaportSnap.data();
+    const oldKpiDetailRef = doc(db, 'periods', periodId, 'published_kpi_details', oldHash);
+    const oldKpiDetailSnap = await getDoc(oldKpiDetailRef);
+    if (oldRaportSnap.exists() || oldKpiDetailSnap.exists()) {
+      const oldRaportData = oldRaportSnap.exists() ? oldRaportSnap.data() : null;
+      const oldKpiDetailData = oldKpiDetailSnap.exists() ? oldKpiDetailSnap.data() : null;
       const newRaportRef = doc(db, 'periods', periodId, 'published_raports', newHash);
+      const newKpiDetailRef = doc(db, 'periods', periodId, 'published_kpi_details', newHash);
       opsByOldHash.set(oldHash, (batch) => {
-        batch.set(newRaportRef, {
-          ...oldRaportData,
-          codeHash: newHash,
-        });
-        batch.delete(oldRaportRef);
+        if (oldRaportData) {
+          batch.set(newRaportRef, {
+            ...oldRaportData,
+            codeHash: newHash,
+          });
+          batch.delete(oldRaportRef);
+        }
+        if (oldKpiDetailData) {
+          batch.set(newKpiDetailRef, {
+            ...oldKpiDetailData,
+            codeHash: newHash,
+          });
+          batch.delete(oldKpiDetailRef);
+        }
       });
-      movedCount++;
+      if (oldRaportData) movedCount++;
     }
   }
 
@@ -2432,7 +2445,9 @@ export async function deleteSingleMember(params: {
     batch.delete(doc(db, 'periods', periodId, 'admin_members', targetMember.id));
     batch.delete(doc(db, 'periods', periodId, 'email_logs', targetMember.id));
     batch.delete(doc(db, 'periods', periodId, 'raport_inputs', targetMember.id));
+    batch.delete(doc(db, 'periods', periodId, 'kpi_details', targetMember.id));
     batch.delete(doc(db, 'periods', periodId, 'published_raports', targetMember.codeHash));
+    batch.delete(doc(db, 'periods', periodId, 'published_kpi_details', targetMember.codeHash));
     batch.delete(doc(db, 'periods', periodId, 'rater_lists', targetMember.codeHash));
     batch.delete(doc(db, 'periods', periodId, 'login_stats', targetMember.codeHash));
     batch.delete(doc(db, 'periods', periodId, 'member_rankings', targetMember.codeHash));
@@ -2515,7 +2530,9 @@ export async function resetAllPeriodData(periodId: string): Promise<void> {
     'raport_email_logs',
     'raport_config',
     'raport_inputs',
+    'kpi_details',
     'published_raports',
+    'published_kpi_details',
     'events',
     'meetings',
     'login_logs',
@@ -2576,7 +2593,9 @@ export async function resetEverythingToZero(): Promise<void> {
     'raport_email_logs',
     'raport_config',
     'raport_inputs',
+    'kpi_details',
     'published_raports',
+    'published_kpi_details',
     'events',
     'meetings',
     'login_logs',

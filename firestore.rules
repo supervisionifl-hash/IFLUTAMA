@@ -687,6 +687,21 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
 
+      // Detailed monthly KPI breakdowns (draft/working copy) - ADMIN ONLY
+      match /kpi_details/{memberId} {
+        allow get, list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidId(memberId)
+          && incoming().keys().hasAll(['memberId', 'months', 'updatedAt'])
+          && incoming().keys().hasOnly(['memberId', 'months', 'updatedAt'])
+          && incoming().memberId == memberId
+          && incoming().months is map
+          && incoming().months.size() <= 36
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin() && isValidId(periodId) && isValidId(memberId);
+      }
+
       // Attendance events (Program & Projek) - ADMIN ONLY
       match /events/{eventId} {
         allow get, list: if isAdmin();
@@ -729,6 +744,24 @@ service cloud.firestore {
         allow list: if isAdmin();
         allow create, update: if isAdmin() && isValidId(periodId) && isValidCodeHash(codeHash);
         allow delete: if isAdmin();
+      }
+
+      // Frozen published KPI detail snapshot looked up ONLY by SHA-256 codeHash (NO LIST for non-admin)
+      match /published_kpi_details/{codeHash} {
+        allow get: if isAdmin() || (isValidId(periodId) && isValidCodeHash(codeHash));
+        allow list: if isAdmin();
+        allow create, update: if isAdmin()
+          && isValidId(periodId)
+          && isValidCodeHash(codeHash)
+          && incoming().keys().hasAll(['codeHash', 'memberId', 'periodId', 'months', 'updatedAt'])
+          && incoming().keys().hasOnly(['codeHash', 'memberId', 'periodId', 'months', 'updatedAt'])
+          && incoming().codeHash == codeHash
+          && incoming().periodId == periodId
+          && isValidId(incoming().memberId)
+          && incoming().months is map
+          && incoming().months.size() <= 36
+          && incoming().updatedAt == request.time;
+        allow delete: if isAdmin() && isValidId(periodId) && isValidCodeHash(codeHash);
       }
 
       // Assigned raters per evaluatee (name + optional WA only; NO scores/comments/relationships)

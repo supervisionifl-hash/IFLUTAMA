@@ -16,7 +16,10 @@ import { useBranding } from '../lib/BrandingContext';
 import { useCopy } from '../lib/CopyContext';
 import { getPdfCopySubset } from '../lib/copyDefaults';
 import { formatReadableError } from '../lib/firebase';
-import { fetchMemberPublishedRaport } from '../lib/raportService';
+import {
+  fetchMemberPublishedKpiDetails,
+  fetchMemberPublishedRaport,
+} from '../lib/raportService';
 import {
   formatMeetingDateShort,
   formatNumId,
@@ -30,7 +33,7 @@ import {
   resolveLogoDisplayConfig,
 } from '../lib/raportUtils';
 import { getSortedKpiMonthlyEntries } from '../lib/termRaport';
-import type { MemberPortal, Period, PublishedRaport } from '../lib/types';
+import type { MemberPortal, Period, PublishedKpiDetails, PublishedRaport } from '../lib/types';
 import { formatDeadlineId, getInitials } from '../lib/utils';
 import { AnimatedNumber } from './AnimatedNumber';
 import { MemberPortalHeader, type MemberNavKey } from './MemberPortalHeader';
@@ -75,6 +78,7 @@ export function MemberRaportView({
 
   const [loading, setLoading] = useState(true);
   const [snapshot, setSnapshot] = useState<PublishedRaport | null>(null);
+  const [kpiDetails, setKpiDetails] = useState<PublishedKpiDetails | null>(null);
 
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [previewingPdf, setPreviewingPdf] = useState(false);
@@ -87,6 +91,13 @@ export function MemberRaportView({
       const doc = await fetchMemberPublishedRaport(period.id, codeHash);
       if (!active) return;
       setSnapshot(doc);
+      if (doc?.hasKpiDetails) {
+        const details = await fetchMemberPublishedKpiDetails(period.id, codeHash);
+        if (!active) return;
+        setKpiDetails(details);
+      } else {
+        setKpiDetails(null);
+      }
       setLoading(false);
     }
     load();
@@ -121,7 +132,8 @@ export function MemberRaportView({
       await downloadSingleRaportPdf(
         getMergedSnapshot(snapshot),
         appearancePdf,
-        getPdfCopySubset(copy)
+        getPdfCopySubset(copy),
+        kpiDetails
       );
       onNotify('success', 'File PDF raport kamu berhasil diunduh.');
     } catch (err) {
@@ -142,7 +154,8 @@ export function MemberRaportView({
       const blob = await generateRaportPdfBlob(
         getMergedSnapshot(snapshot),
         appearancePdf,
-        getPdfCopySubset(copy)
+        getPdfCopySubset(copy),
+        kpiDetails
       );
       if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
       setPdfPreviewUrl(URL.createObjectURL(blob));

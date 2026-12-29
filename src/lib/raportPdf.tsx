@@ -31,8 +31,8 @@ import {
   getSnapshotAttachments,
   sanitizePdfFilename,
 } from './raportUtils';
-import { getSortedKpiMonthlyEntries } from './termRaport';
-import type { PeerItemAverage, PublishedRaport } from './types';
+import { formatKpiMonthKey, getSortedKpiMonthlyEntries } from './termRaport';
+import type { KpiComponentSection, KpiMemberDetails, PeerItemAverage, PublishedRaport } from './types';
 
 // Reference editorial palette
 const PAGE_BG = '#F2F2F2';
@@ -117,6 +117,7 @@ export async function ensurePdfFonts(): Promise<string> {
 interface TocPages {
   profil: number;
   ringkasan: number;
+  kpiDetail: number;
   kehadiran: number;
   aspek: number;
   pesan: number;
@@ -130,6 +131,7 @@ interface RaportDocumentProps {
   tocPages: TocPages;
   backdrops: Partial<Record<PdfBackdropVariant, string>>;
   pdfCopy?: Record<string, string>;
+  kpiDetails?: KpiMemberDetails | null;
   onTrackPage?: (section: keyof TocPages, pageNumber: number) => void;
 }
 
@@ -766,6 +768,141 @@ function createStyles(fontFamily: string) {
       color: INK_MUTED,
       lineHeight: 1.38,
     },
+    // ===== RINCIAN KPI PER BULAN =====
+    kpiRunningMeta: {
+      fontSize: 8.5,
+      fontWeight: 700,
+      color: PURPLE_DARK,
+      textTransform: 'uppercase',
+      letterSpacing: 0.7,
+      marginBottom: 4,
+    },
+    kpiMonthBanner: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: NAVY_TINT,
+      borderLeftWidth: 3.5,
+      borderLeftColor: NAVY,
+      paddingVertical: 7,
+      paddingHorizontal: 10,
+      borderRadius: 4,
+      marginBottom: 10,
+    },
+    kpiMonthBannerTitle: {
+      fontSize: 12,
+      fontWeight: 700,
+      color: NAVY,
+    },
+    kpiMonthBannerSub: {
+      fontSize: 9,
+      color: INK_SOFT,
+      marginTop: 1,
+    },
+    kpiSectionTitleRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: 'rgba(255,255,255,0.82)',
+      borderBottomWidth: 1.2,
+      borderBottomColor: NAVY,
+      paddingVertical: 5,
+      paddingHorizontal: 8,
+      marginBottom: 3,
+    },
+    kpiSectionTitle: {
+      fontSize: 10.5,
+      fontWeight: 700,
+      color: NAVY,
+    },
+    kpiSectionWeight: {
+      fontSize: 9,
+      fontWeight: 700,
+      color: PURPLE_DARK,
+    },
+    kpiTableHeader: {
+      flexDirection: 'row',
+      backgroundColor: NAVY,
+      paddingVertical: 6,
+      paddingHorizontal: 7,
+      borderRadius: 3,
+      marginBottom: 2,
+    },
+    kpiTh: {
+      fontSize: 8.2,
+      fontWeight: 700,
+      color: '#FFFFFF',
+    },
+    kpiTr: {
+      flexDirection: 'row',
+      paddingVertical: 5,
+      paddingHorizontal: 7,
+      borderBottomWidth: 0.5,
+      borderBottomColor: RULE_LIGHT,
+      backgroundColor: 'rgba(255, 255, 255, 0.78)',
+    },
+    kpiTrTotal: {
+      flexDirection: 'row',
+      paddingVertical: 6,
+      paddingHorizontal: 7,
+      borderTopWidth: 0.8,
+      borderTopColor: NAVY,
+      borderBottomWidth: 1,
+      borderBottomColor: NAVY,
+      backgroundColor: PURPLE_TINT,
+    },
+    kpiTd: {
+      fontSize: 8.2,
+      color: INK,
+      lineHeight: 1.32,
+    },
+    kpiTdBold: {
+      fontSize: 8.3,
+      fontWeight: 700,
+      color: INK,
+      lineHeight: 1.32,
+    },
+    // Key Performance Indicators 50% (5 cols)
+    kpiColItem: { width: '22%', paddingRight: 5 },
+    kpiColAction: { width: '32%', paddingRight: 5 },
+    kpiColGoals: { width: '18%', paddingRight: 5 },
+    kpiColAchieved: { width: '18%', paddingRight: 5 },
+    kpiColSkor: { width: '10%', textAlign: 'right' },
+    // Competences 30% (6 cols)
+    compColAspek: { width: '18%', paddingRight: 5 },
+    compColIndikator: { width: '28%', paddingRight: 5 },
+    compColBobot: { width: '10%', paddingRight: 4, textAlign: 'right' },
+    compColGoals: { width: '17%', paddingRight: 5 },
+    compColAchieved: { width: '17%', paddingRight: 5 },
+    compColSkor: { width: '10%', textAlign: 'right' },
+    // Attendance 20% (2 cols)
+    kpiAttColName: { width: '74%', paddingRight: 6 },
+    kpiAttColStatus: { width: '26%', textAlign: 'right' },
+    kpiGrandScoreCard: {
+      marginTop: 12,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+      borderRadius: 6,
+      backgroundColor: NAVY,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    kpiGrandScoreLabel: {
+      fontSize: 10.5,
+      fontWeight: 700,
+      color: '#FFFFFF',
+    },
+    kpiGrandScoreSub: {
+      fontSize: 8.2,
+      color: '#DCE6EE',
+      marginTop: 1,
+    },
+    kpiGrandScoreValue: {
+      fontSize: 18,
+      fontWeight: 700,
+      color: '#FFFFFF',
+    },
     // ===== PAGE 5: RINCIAN PER ASPEK =====
     legendRow: {
       flexDirection: 'row',
@@ -1365,12 +1502,21 @@ function ExactVerticalBarChart({
   );
 }
 
+function formatKpiSectionHeading(section: KpiComponentSection, fallbackTitle: string, fallbackWeight: string): string {
+  const title = section.title?.trim() || fallbackTitle;
+  const weight = section.bobotKomponen?.trim() || fallbackWeight;
+  if (!weight) return title;
+  if (title.toLowerCase().includes(weight.toLowerCase())) return title;
+  return `${title} ${weight}`;
+}
+
 function RaportPdfDocument({
   snapshot,
   fontFamily,
   tocPages,
   backdrops,
   pdfCopy,
+  kpiDetails,
   onTrackPage,
 }: RaportDocumentProps) {
   const styles = createStyles(fontFamily);
@@ -1402,6 +1548,10 @@ function RaportPdfDocument({
       : null;
   const hasAttendanceDetail = Boolean(attDetail);
   const attSectionTitle = getAttendanceSectionTitle(snapshot.memberCategory ?? attDetail?.memberCategory);
+  const kpiDetailMonths = Object.values(kpiDetails?.months ?? {}).sort((a, b) =>
+    a.monthKey.localeCompare(b.monthKey)
+  );
+  const hasKpiDetailPages = kpiDetailMonths.length > 0;
 
   // Real peer item averages ONLY (zero fabricated bars/numbers)
   const validItems: PeerItemAverage[] = (snapshot.peerItemAverages ?? []).filter(
@@ -1490,6 +1640,13 @@ function RaportPdfDocument({
       page: tocPages.ringkasan,
     },
   ];
+  if (hasKpiDetailPages) {
+    tocItems.push({
+      title: 'Rincian KPI per Bulan',
+      sub: 'Key Performance Indicators 50%, Competences 30%, Attendance 20% & Grand Score',
+      page: tocPages.kpiDetail,
+    });
+  }
   if (hasAttendanceDetail) {
     tocItems.push({
       title: attSectionTitle,
@@ -1773,6 +1930,230 @@ function RaportPdfDocument({
 
         <PageFooter styles={styles} leftText={txt('pdf_footer_left')} />
       </Page>
+
+      {/* ===== RINCIAN KPI PER BULAN (TIAP KOMPONEN DI HALAMAN TERSENDIRI AGAR HEADER FIXED SELALU TEPAT) ===== */}
+      {kpiDetailMonths.flatMap((monthDetail, mIdx) => {
+        const monthFmt = formatKpiMonthKey(monthDetail.monthKey);
+        const sections: Array<{
+          kind: 'kpi' | 'competences' | 'attendance';
+          section: KpiComponentSection;
+          heading: string;
+          fallbackWeight: string;
+        }> = [
+          {
+            kind: 'kpi',
+            section: monthDetail.kpi,
+            heading: formatKpiSectionHeading(monthDetail.kpi, 'Key Performance Indicators', '50%'),
+            fallbackWeight: '50%',
+          },
+          {
+            kind: 'competences',
+            section: monthDetail.competences,
+            heading: formatKpiSectionHeading(monthDetail.competences, 'Competences', '30%'),
+            fallbackWeight: '30%',
+          },
+          {
+            kind: 'attendance',
+            section: monthDetail.attendance,
+            heading: formatKpiSectionHeading(monthDetail.attendance, 'Attendance', '20%'),
+            fallbackWeight: '20%',
+          },
+        ];
+        const visibleSections = sections.filter(
+          (s) => s.section.rows.length > 0 || s.section.total !== null
+        );
+        const hasGrand =
+          Boolean(monthDetail.grandScoreRaw?.trim()) || Boolean(monthDetail.grandScoreLabel?.trim());
+
+        const renderGrandCard = () =>
+          hasGrand ? (
+            <View style={styles.kpiGrandScoreCard} wrap={false}>
+              <View>
+                <Text style={styles.kpiGrandScoreLabel}>
+                  {monthDetail.grandScoreLabel || 'Grand Score'}
+                </Text>
+                <Text style={styles.kpiGrandScoreSub}>
+                  {monthFmt.label} · Nilai sesuai data CSV
+                </Text>
+              </View>
+              <Text style={styles.kpiGrandScoreValue}>
+                {monthDetail.grandScoreRaw !== '' ? monthDetail.grandScoreRaw : '—'}
+              </Text>
+            </View>
+          ) : null;
+
+        if (visibleSections.length === 0) {
+          return (
+            <Page key={`kpi-empty-${monthDetail.monthKey}`} size="A4" style={styles.page}>
+              <PageBackdrop src={backdrops.summary} style={styles.bgImage} />
+              {mIdx === 0 && (
+                <Text style={{ position: 'absolute', opacity: 0, fontSize: 1 }} render={track('kpiDetail')} />
+              )}
+              <BrandHeader styles={styles} orgName={orgName} />
+              <Text style={styles.pageTitle}>Rincian KPI · {monthFmt.label}</Text>
+              {renderGrandCard()}
+              {!hasGrand && (
+                <View style={styles.emptyBlock}>
+                  <Text style={styles.emptyText}>Belum ada baris rincian KPI untuk bulan ini.</Text>
+                </View>
+              )}
+              <PageFooter styles={styles} leftText={txt('pdf_footer_left')} />
+            </Page>
+          );
+        }
+
+        return visibleSections.map((entry, sIdx) => {
+          const isFirstOfMonth = sIdx === 0;
+          const isLastOfMonth = sIdx === visibleSections.length - 1;
+          const sec = entry.section;
+          const shouldTrack = mIdx === 0 && sIdx === 0;
+
+          return (
+            <Page
+              key={`kpi-${monthDetail.monthKey}-${entry.kind}`}
+              size="A4"
+              style={styles.page}
+              wrap
+            >
+              <PageBackdrop src={backdrops.summary} style={styles.bgImage} />
+              {shouldTrack && (
+                <Text style={{ position: 'absolute', opacity: 0, fontSize: 1 }} render={track('kpiDetail')} />
+              )}
+              <BrandHeader styles={styles} orgName={orgName} />
+
+              {isFirstOfMonth ? (
+                <>
+                  <Text style={styles.pageTitle}>Rincian KPI per Bulan</Text>
+                  <View style={styles.kpiMonthBanner}>
+                    <View>
+                      <Text style={styles.kpiMonthBannerTitle}>{monthFmt.label}</Text>
+                      <Text style={styles.kpiMonthBannerSub}>
+                        {snapshot.name} · Rincian komponen sesuai CSV
+                      </Text>
+                    </View>
+                    {hasGrand && (
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.kpiRunningMeta, { marginBottom: 0 }]}>
+                          {monthDetail.grandScoreLabel || 'Grand Score'}
+                        </Text>
+                        <Text style={{ fontSize: 13, fontWeight: 700, color: NAVY }}>
+                          {monthDetail.grandScoreRaw !== '' ? monthDetail.grandScoreRaw : '—'}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                </>
+              ) : null}
+
+              {/* Repeating header per continuation page for this exact component table */}
+              <View fixed>
+                <Text style={styles.kpiRunningMeta}>
+                  Rincian KPI · {monthFmt.label}
+                </Text>
+                <View style={styles.kpiSectionTitleRow}>
+                  <Text style={styles.kpiSectionTitle}>{entry.heading}</Text>
+                  <Text style={styles.kpiSectionWeight}>
+                    {sec.bobotKomponen?.trim() || entry.fallbackWeight}
+                  </Text>
+                </View>
+
+                {entry.kind === 'kpi' && (
+                  <View style={styles.kpiTableHeader}>
+                    <Text style={[styles.kpiTh, styles.kpiColItem]}>KPI</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColAction]}>Action Step</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColGoals]}>Goals</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColAchieved]}>Achieved</Text>
+                    <Text style={[styles.kpiTh, styles.kpiColSkor]}>Skor</Text>
+                  </View>
+                )}
+
+                {entry.kind === 'competences' && (
+                  <View style={styles.kpiTableHeader}>
+                    <Text style={[styles.kpiTh, styles.compColAspek]}>Aspek</Text>
+                    <Text style={[styles.kpiTh, styles.compColIndikator]}>Indikator</Text>
+                    <Text style={[styles.kpiTh, styles.compColBobot]}>Bobot</Text>
+                    <Text style={[styles.kpiTh, styles.compColGoals]}>Goals</Text>
+                    <Text style={[styles.kpiTh, styles.compColAchieved]}>Achieved</Text>
+                    <Text style={[styles.kpiTh, styles.compColSkor]}>Skor</Text>
+                  </View>
+                )}
+
+                {entry.kind === 'attendance' && (
+                  <View style={styles.kpiTableHeader}>
+                    <Text style={[styles.kpiTh, styles.kpiAttColName]}>Nama Kegiatan</Text>
+                    <Text style={[styles.kpiTh, styles.kpiAttColStatus]}>Status</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Verbatim rows (zero recalculation or text alteration) */}
+              {sec.rows.map((row, rIdx) => {
+                if (entry.kind === 'kpi') {
+                  return (
+                    <View key={rIdx} style={styles.kpiTr} wrap={false}>
+                      <Text style={[styles.kpiTd, styles.kpiColItem]}>{row.item}</Text>
+                      <Text style={[styles.kpiTd, styles.kpiColAction]}>{row.uraian}</Text>
+                      <Text style={[styles.kpiTd, styles.kpiColGoals]}>{row.goals}</Text>
+                      <Text style={[styles.kpiTd, styles.kpiColAchieved]}>{row.achieved}</Text>
+                      <Text style={[styles.kpiTd, styles.kpiColSkor]}>{row.skor}</Text>
+                    </View>
+                  );
+                }
+                if (entry.kind === 'competences') {
+                  return (
+                    <View key={rIdx} style={styles.kpiTr} wrap={false}>
+                      <Text style={[styles.kpiTd, styles.compColAspek]}>{row.item}</Text>
+                      <Text style={[styles.kpiTd, styles.compColIndikator]}>{row.uraian}</Text>
+                      <Text style={[styles.kpiTd, styles.compColBobot]}>{row.bobotItem}</Text>
+                      <Text style={[styles.kpiTd, styles.compColGoals]}>{row.goals}</Text>
+                      <Text style={[styles.kpiTd, styles.compColAchieved]}>{row.achieved}</Text>
+                      <Text style={[styles.kpiTd, styles.compColSkor]}>{row.skor}</Text>
+                    </View>
+                  );
+                }
+                return (
+                  <View key={rIdx} style={styles.kpiTr} wrap={false}>
+                    <Text style={[styles.kpiTd, styles.kpiAttColName]}>{row.item}</Text>
+                    <Text style={[styles.kpiTd, styles.kpiAttColStatus]}>{row.statusHadir}</Text>
+                  </View>
+                );
+              })}
+
+              {/* Verbatim component total row */}
+              {sec.total && entry.kind === 'kpi' && (
+                <View style={styles.kpiTrTotal} wrap={false}>
+                  <Text style={[styles.kpiTdBold, styles.kpiColItem]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiColAction]}>{sec.total.uraian}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiColGoals]}>{sec.total.goals}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiColAchieved]}>{sec.total.achieved}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiColSkor]}>{sec.total.skor}</Text>
+                </View>
+              )}
+              {sec.total && entry.kind === 'competences' && (
+                <View style={styles.kpiTrTotal} wrap={false}>
+                  <Text style={[styles.kpiTdBold, styles.compColAspek]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColIndikator]}>{sec.total.uraian}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColBobot]}>{sec.total.bobotKomponen}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColGoals]}>{sec.total.goals}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColAchieved]}>{sec.total.achieved}</Text>
+                  <Text style={[styles.kpiTdBold, styles.compColSkor]}>{sec.total.skor}</Text>
+                </View>
+              )}
+              {sec.total && entry.kind === 'attendance' && (
+                <View style={styles.kpiTrTotal} wrap={false}>
+                  <Text style={[styles.kpiTdBold, styles.kpiAttColName]}>{sec.total.label}</Text>
+                  <Text style={[styles.kpiTdBold, styles.kpiAttColStatus]}>{sec.total.skor}</Text>
+                </View>
+              )}
+
+              {/* Verbatim Grand Score summary band at the end of the month */}
+              {isLastOfMonth && renderGrandCard()}
+
+              <PageFooter styles={styles} leftText={txt('pdf_footer_left')} />
+            </Page>
+          );
+        });
+      })}
 
       {/* ===== RINCIAN KEHADIRAN & KEAKTIFAN (HANYA MODE PERTEMUAN) ===== */}
       {attDetail && (
@@ -2178,7 +2559,8 @@ function RaportPdfDocument({
 export async function generateRaportPdfBlob(
   snapshot: PublishedRaport,
   appearancePdf?: AppearancePdfOptions,
-  pdfCopy?: Record<string, string>
+  pdfCopy?: Record<string, string>,
+  kpiDetails?: KpiMemberDetails | null
 ): Promise<Blob> {
   const fontFamily = await ensurePdfFonts();
   const backdrops = getAllPdfBackdrops();
@@ -2191,15 +2573,18 @@ export async function generateRaportPdfBlob(
   }
   const hasAttachments = getSnapshotAttachments(snapshot).length > 0;
   const hasAttDetail = snapshot.attendanceMode === 'meetings' && Boolean(snapshot.attendanceDetail);
+  const kpiDetailCount = Object.keys(kpiDetails?.months ?? {}).length;
+  const kpiOffset = kpiDetailCount > 0 ? kpiDetailCount * 3 : 0;
   const attOffset = hasAttDetail ? 1 : 0;
   const tracker: TocPages = {
     profil: 3,
     ringkasan: 4,
-    kehadiran: hasAttDetail ? 5 : 0,
-    aspek: 5 + attOffset,
-    pesan: 6 + attOffset,
-    lampiran: hasAttachments ? 7 + attOffset : 0,
-    penutup: (hasAttachments ? 8 : 7) + attOffset,
+    kpiDetail: kpiDetailCount > 0 ? 5 : 0,
+    kehadiran: hasAttDetail ? 5 + kpiOffset : 0,
+    aspek: 5 + kpiOffset + attOffset,
+    pesan: 6 + kpiOffset + attOffset,
+    lampiran: hasAttachments ? 7 + kpiOffset + attOffset : 0,
+    penutup: (hasAttachments ? 8 : 7) + kpiOffset + attOffset,
   };
 
   try {
@@ -2210,6 +2595,7 @@ export async function generateRaportPdfBlob(
         tocPages={tracker}
         backdrops={backdrops}
         pdfCopy={pdfCopy}
+        kpiDetails={kpiDetails}
         onTrackPage={(section, pageNumber) => {
           tracker[section] = pageNumber;
         }}
@@ -2226,6 +2612,7 @@ export async function generateRaportPdfBlob(
       tocPages={tracker}
       backdrops={backdrops}
       pdfCopy={pdfCopy}
+      kpiDetails={kpiDetails}
     />
   ).toBlob();
 }
@@ -2244,27 +2631,34 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 export async function downloadSingleRaportPdf(
   snapshot: PublishedRaport,
   appearancePdf?: AppearancePdfOptions,
-  pdfCopy?: Record<string, string>
+  pdfCopy?: Record<string, string>,
+  kpiDetails?: KpiMemberDetails | null
 ): Promise<void> {
-  const blob = await generateRaportPdfBlob(snapshot, appearancePdf, pdfCopy);
+  const blob = await generateRaportPdfBlob(snapshot, appearancePdf, pdfCopy, kpiDetails);
   triggerBlobDownload(blob, sanitizePdfFilename(snapshot.periodName, snapshot.name));
 }
 
 export async function downloadRaportsZip(params: {
   periodName: string;
   snapshots: PublishedRaport[];
-  appearancePdf?: AppearancePdfOptions,
+  appearancePdf?: AppearancePdfOptions;
   pdfCopy?: Record<string, string>;
+  kpiDetailsByMemberId?: Record<string, KpiMemberDetails>;
   onProgress?: (done: number, total: number, currentName: string) => void;
 }): Promise<void> {
-  const { periodName, snapshots, appearancePdf, pdfCopy, onProgress } = params;
+  const { periodName, snapshots, appearancePdf, pdfCopy, kpiDetailsByMemberId, onProgress } = params;
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
 
   for (let i = 0; i < snapshots.length; i++) {
     const snap = snapshots[i];
     onProgress?.(i + 1, snapshots.length, snap.name);
-    const blob = await generateRaportPdfBlob(snap, appearancePdf, pdfCopy);
+    const blob = await generateRaportPdfBlob(
+      snap,
+      appearancePdf,
+      pdfCopy,
+      kpiDetailsByMemberId?.[snap.memberId] ?? null
+    );
     const filename = sanitizePdfFilename(periodName, snap.name);
     zip.file(filename, blob);
   }

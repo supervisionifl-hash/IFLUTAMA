@@ -17,9 +17,8 @@ import {
   Send,
   Trash2,
   Unlock,
-  Upload,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useAppearance } from '../../lib/AppearanceContext';
 import { DEFAULT_PORTAL_URL } from '../../lib/constants';
 import { buildAppearancePdfOptions } from '../../lib/appearanceService';
@@ -64,8 +63,8 @@ import {
   sortMeetings,
 } from '../../lib/attendanceUtils';
 import {
-  batchUpsertKpiInputs,
   getRaportConfig,
+  loadAllKpiDetails,
   loadAllPublishedRaports,
   loadAllRaportInputs,
   loadAttendanceEvents,
@@ -74,6 +73,7 @@ import {
   saveRaportConfig,
   saveSingleRaportInput,
   syncBrandingToPublishedRaports,
+  syncPublishedKpiDetailsSnapshots,
   unpublishRaportSnapshot,
   unpublishRaportSnapshotsWithProgress,
   type UnpublishFailure,
@@ -89,7 +89,6 @@ import {
   formatWeightPct,
   hasUnpublishedRaportChanges,
   isValidHttpUrl,
-  parseAndValidateKpiCsv,
   resolveLogoDisplayConfig,
   truncate2,
 } from '../../lib/raportUtils';
@@ -107,8 +106,8 @@ import type {
   DepartmentDriveLinks,
   EmailLog,
   GradeThreshold,
+  KpiMemberDetails,
   MemberCategory,
-  ParsedKpiCsvRow,
   PublishedRaport,
   RaportAttachment,
   RaportConfig,
@@ -120,6 +119,7 @@ const AdminEmailTemplateEditor = lazy(() =>
     default: m.AdminEmailTemplateEditor,
   })),
 );
+import { AdminKpiImportSection } from './AdminKpiImportSection';
 import { AdminMeetingsSubTab } from './AdminMeetingsSubTab';
 import { AdminRankingsTab } from './AdminRankingsTab';
 
@@ -160,6 +160,7 @@ export function AdminRaportTab({
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<RaportConfig>(DEFAULT_RAPORT_CONFIG);
   const [inputs, setInputs] = useState<Record<string, RaportInput>>({});
+  const [kpiDetailsMap, setKpiDetailsMap] = useState<Record<string, KpiMemberDetails>>({});
   const [publishedMap, setPublishedMap] = useState<Record<string, PublishedRaport>>({});
   const [events, setEvents] = useState<AttendanceEvent[]>([]);
   const [meetings, setMeetings] = useState<AttendanceMeeting[]>([]);
@@ -210,16 +211,6 @@ export function AdminRaportTab({
     editIndividualAttachments,
     editInitialSnapshot,
   ]);
-
-  // CSV imports
-  const [kpiPreview, setKpiPreview] = useState<{
-    headerError?: string;
-    rows: ParsedKpiCsvRow[];
-    errorCount: number;
-    warningCount: number;
-  } | null>(null);
-  const [savingKpiCsv, setSavingKpiCsv] = useState(false);
-  const [kpiSaveError, setKpiSaveError] = useState<string | null>(null);
 
   // Config & links saving
   const [savingConfig, setSavingConfig] = useState(false);
@@ -272,9 +263,10 @@ export function AdminRaportTab({
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const [cfg, inp, pub, evs, mtgs, rLogs, eSettings] = await Promise.all([
+        const [cfg, inp, kDetails, pub, evs, mtgs, rLogs, eSettings] = await Promise.all([
           getRaportConfig(period.id),
           loadAllRaportInputs(period.id),
+          loadAllKpiDetails(period.id).catch(() => ({} as Record<string, KpiMemberDetails>)),
           loadAllPublishedRaports(period.id),
           loadAttendanceEvents(period.id),
           loadAttendanceMeetings(period.id),
@@ -283,6 +275,7 @@ export function AdminRaportTab({
         ]);
         setConfig(cfg);
         setInputs(inp);
+        setKpiDetailsMap(kDetails);
         setPublishedMap(pub);
         setEvents(evs);
         setMeetings(mtgs);
@@ -633,6 +626,7 @@ export function AdminRaportTab({
         memberId: editMemberId,
         kpiScore: resolvedKpiScore,
         kpiMonthly: monthlyClean,
+        kpiDetailMonths: prev?.kpiDetailMonths ?? [],
         kpiNote: editKpiNote,
         attendanceScore: attRes.val,
         activenessScore: actRes.val,
@@ -658,6 +652,8 @@ export function AdminRaportTab({
           events: sortedEvents,
           meetings: sortedMeetings,
         });
+        const memberDetailMonths = kpiDetailsMap[editMemberId]?.months;
+        const hasDetail = Boolean(memberDetailMonths && Object.keys(memberDetailMonths).length > 0);
         const snap = buildPublishedSnapshot({
           computed: computedNext,
           period,
@@ -665,8 +661,16 @@ export function AdminRaportTab({
           branding,
           existing: publishedMap[editMemberId],
           publishedBy: currentAdminEmail,
+          hasKpiDetails: hasDetail,
         });
         await publishRaportSnapshots(period.id, [snap]);
+        await syncPublishedKpiDetailsSnapshots(period.id, [
+          {
+            codeHash: snap.codeHash,
+            memberId: editMemberId,
+            months: hasDetail ? memberDetailMonths : undefined,
+          },
+        ]);
         setPublishedMap((prevMap) => ({
           ...prevMap,
           [editMemberId]: { ...snap, publishedAt: prevMap[editMemberId]?.publishedAt },
@@ -952,17 +956,32 @@ export function AdminRaportTab({
   const executePublishList = async (targets: ComputedRaport[], shouldSendEmail = false) => {
     setPublishing(true);
     try {
-      const snapshots = targets.map((computed) =>
-        buildPublishedSnapshot({
+      const snapshots = targets.map((computed) => {
+        const mMonths = kpiDetailsMap[computed.member.id]?.months;
+        const hasDetail = Boolean(mMonths && Object.keys(mMonths).length > 0);
+        return buildPublishedSnapshot({
           computed,
           period,
           config,
           branding,
           existing: publishedMap[computed.member.id],
           publishedBy: currentAdminEmail,
+          hasKpiDetails: hasDetail,
+        });
+      });
+      await publishRaportSnapshots(period.id, snapshots);
+      await syncPublishedKpiDetailsSnapshots(
+        period.id,
+        targets.map((computed, idx) => {
+          const mMonths = kpiDetailsMap[computed.member.id]?.months;
+          const hasDetail = Boolean(mMonths && Object.keys(mMonths).length > 0);
+          return {
+            codeHash: snapshots[idx].codeHash,
+            memberId: computed.member.id,
+            months: hasDetail ? mMonths : undefined,
+          };
         })
       );
-      await publishRaportSnapshots(period.id, snapshots);
       setConfirmPublishTarget(null);
       setConfirmPublishAll(false);
       setSendEmailAfterPublish(false);
@@ -1147,7 +1166,12 @@ export function AdminRaportTab({
         buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
         import('../../lib/raportPdf'),
       ]);
-      const blob = await generateRaportPdfBlob(snap, appearancePdf, getPdfCopySubset(copy));
+      const blob = await generateRaportPdfBlob(
+        snap,
+        appearancePdf,
+        getPdfCopySubset(copy),
+        kpiDetailsMap[c.member.id] ?? null
+      );
       if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
       setPdfPreviewUrl(URL.createObjectURL(blob));
       setPdfPreviewTitle(`${c.member.name} ${publishedMap[c.member.id] ? '(Terbit)' : '(Pratinjau Draf)'}`);
@@ -1165,7 +1189,12 @@ export function AdminRaportTab({
         buildAppearancePdfOptions(appearanceConfig, appearancePhotos),
         import('../../lib/raportPdf'),
       ]);
-      await downloadSingleRaportPdf(getSnapshotForPdf(c), appearancePdf, getPdfCopySubset(copy));
+      await downloadSingleRaportPdf(
+        getSnapshotForPdf(c),
+        appearancePdf,
+        getPdfCopySubset(copy),
+        kpiDetailsMap[c.member.id] ?? null
+      );
       onNotify('success', `Raport PDF untuk ${c.member.name} berhasil diunduh.`);
     } catch (err) {
       onNotify('error', `Gagal mengunduh PDF: ${formatReadableError(err)}`);
@@ -1188,6 +1217,7 @@ export function AdminRaportTab({
         snapshots: targets,
         appearancePdf,
         pdfCopy: getPdfCopySubset(copy),
+        kpiDetailsByMemberId: kpiDetailsMap,
         onProgress: (done, total, currentName) => {
           setZipProgress(`Membuat PDF ${done} / ${total}: ${currentName}...`);
         },
@@ -1272,76 +1302,6 @@ export function AdminRaportTab({
     });
     downloadCsvFile(`rekap-raport-${period.id}.csv`, headers, rows);
     onNotify('success', 'CSV rekap raport lengkap (termasuk rincian per pertemuan) berhasil diunduh.');
-  };
-
-  // --- CSV Templates pre-filled with all members (period year-month KPI columns + rata_rata_kpi) ---
-  const handleDownloadKpiTemplate = () => {
-    downloadCsvFile(
-      `template-kpi-${period.id}.csv`,
-      ['kode', 'nama', ...periodMonths.map((m) => m.col), 'rata_rata_kpi', 'catatan_atasan'],
-      members.map((m) => {
-        const inp = inputs[m.id];
-        const monthCells = periodMonths.map((mo) => {
-          const mv = readKpiMonthValue(inp?.kpiMonthly, mo);
-          return mv !== null ? truncate2(mv).toFixed(2) : '';
-        });
-        const avgRes = computeKpiMonthlyAverage(inp?.kpiMonthly);
-        const avgVal = avgRes.average !== null ? avgRes.average : inp?.kpiScore ?? null;
-        const avgCell = avgVal !== null ? truncate2(avgVal).toFixed(2) : '';
-        return [m.code, m.name, ...monthCells, avgCell, inp?.kpiNote ?? ''];
-      })
-    );
-    const rangeLabel =
-      periodMonths.length > 0
-        ? `${periodMonths[0].short} – ${periodMonths[periodMonths.length - 1].short}`
-        : 'bulan';
-    onNotify(
-      'success',
-      `Template KPI (${rangeLabel} + kolom rata_rata_kpi, termasuk Executive Director) berhasil diunduh.`
-    );
-  };
-
-  const handleKpiFile = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setKpiPreview(parseAndValidateKpiCsv(String(reader.result ?? ''), members, period.name));
-    };
-    reader.readAsText(file, 'utf-8');
-    e.target.value = '';
-  };
-
-  const handleSaveKpiCsv = async () => {
-    if (!kpiPreview) return;
-    const valid = kpiPreview.rows.filter((r) => r.errors.length === 0 && r.matchedMemberId);
-    if (valid.length === 0) {
-      setKpiSaveError('Tidak ada baris KPI valid untuk disimpan.');
-      return;
-    }
-    setKpiSaveError(null);
-    setSavingKpiCsv(true);
-    try {
-      await batchUpsertKpiInputs(
-        period.id,
-        valid.map((r) => ({
-          memberId: r.matchedMemberId!,
-          kpiScore: r.parsedScore,
-          kpiMonthly: r.monthlyValues,
-          kpiNote: r.catatan_atasan,
-        })),
-        inputs
-      );
-      setKpiPreview(null);
-      await reloadAll(true);
-      onNotify('success', `${valid.length} data KPI berhasil disimpan.`);
-    } catch (err) {
-      const msg = formatReadableError(err);
-      setKpiSaveError(msg);
-      onNotify('error', msg);
-    } finally {
-      setSavingKpiCsv(false);
-    }
   };
 
   // --- Save Config (weights, grades) ---
@@ -2054,160 +2014,14 @@ export function AdminRaportTab({
       {/* === SUB TAB 3: IMPOR CSV NILAI (KPI) === */}
       {subTab === 'import' && (
         <div className="space-y-6">
-          {/* KPI CSV */}
-          <section className="bg-white border border-[#DCE3EC] rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-[#0F2544]">1. Impor Key Performance Indicator / KPI (CSV)</h3>
-                <p className="mt-1 text-xs sm:text-sm text-[#4A607A] leading-relaxed">
-                  Kolom:{' '}
-                  <span className="font-mono text-xs">
-                    kode, nama, {periodMonths.map((m) => m.col).join(', ')}, rata_rata_kpi, catatan_atasan
-                  </span>{' '}
-                  (juga mendukung format lama <span className="font-mono text-xs">nilai_kpi</span>).
-                  Bersifat bebas: isi <strong>per bulan</strong> (rata-rata dihitung otomatis dari bulan yang terisi)
-                  atau kosongkan bulan dan isi <strong>rata_rata_kpi</strong> langsung (2 angka di belakang koma).
-                  Alur: Executive Director menilai Direktur, Direktur menilai Manajer, Manajer menilai Staf (Executive Director juga memiliki nilai KPI).
-                  Catatan boleh berisi koma dan baris baru.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={members.length === 0}
-                  onClick={handleDownloadKpiTemplate}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#0F2544] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Unduh Template KPI</span>
-                </button>
-                <label className="min-h-[40px] px-4 rounded-xl bg-[#0F2544] hover:bg-[#17345D] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  <span>Pilih CSV KPI</span>
-                  <input type="file" accept=".csv,text/csv" className="hidden" onChange={handleKpiFile} />
-                </label>
-              </div>
-            </div>
-
-            <Modal
-              open={Boolean(kpiPreview)}
-              onClose={() => setKpiPreview(null)}
-              title="Pratinjau Impor Key Performance Indicator (KPI) (CSV)"
-              subtitle={
-                kpiPreview && !kpiPreview.headerError
-                  ? `${kpiPreview.rows.filter((r) => r.errors.length === 0).length} valid · ${kpiPreview.errorCount} error · ${kpiPreview.warningCount} peringatan`
-                  : 'Periksa validasi berkas KPI sebelum menyimpan.'
-              }
-              size="4xl"
-              busy={savingKpiCsv}
-              footer={
-                kpiPreview && !kpiPreview.headerError ? (
-                  <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm font-semibold">
-                      <span className="text-[#0F766E]">
-                        {kpiPreview.rows.filter((r) => r.errors.length === 0).length} valid
-                      </span>
-                      {kpiPreview.errorCount > 0 && (
-                        <span className="text-[#B91C1C]">{kpiPreview.errorCount} error</span>
-                      )}
-                      {kpiPreview.warningCount > 0 && (
-                        <span className="text-[#B45309]">{kpiPreview.warningCount} peringatan</span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={savingKpiCsv}
-                        onClick={() => setKpiPreview(null)}
-                        className="min-h-[40px] px-4 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-sm font-medium text-[#334E68] cursor-pointer disabled:opacity-50"
-                      >
-                        Batal
-                      </button>
-                      <button
-                        type="button"
-                        disabled={
-                          savingKpiCsv ||
-                          kpiPreview.rows.filter((r) => r.errors.length === 0).length === 0
-                        }
-                        onClick={handleSaveKpiCsv}
-                        className="min-h-[40px] px-5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        {savingKpiCsv ? 'Menyimpan...' : 'Simpan Baris Valid'}
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setKpiPreview(null)}
-                      className="min-h-[40px] px-4 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-sm font-medium text-[#334E68] cursor-pointer"
-                    >
-                      Tutup
-                    </button>
-                  </div>
-                )
-              }
-            >
-              <div className="space-y-3">
-                {kpiSaveError && (
-                  <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#991B1B] flex items-start gap-2" role="alert">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>Gagal menyimpan KPI: {kpiSaveError}</span>
-                  </div>
-                )}
-                {kpiPreview?.headerError ? (
-                  <div className="p-4 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#991B1B] flex items-start gap-2.5">
-                    <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                    <span>{kpiPreview.headerError}</span>
-                  </div>
-                ) : kpiPreview ? (
-                  <div className="overflow-x-auto border border-[#DCE3EC] rounded-xl bg-white">
-                    <table className="w-full text-left text-xs sm:text-sm border-collapse">
-                      <thead className="bg-[#F8FAFC] border-b border-[#DCE3EC] sticky top-0">
-                        <tr>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68]">Baris</th>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68]">Kode</th>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68]">Nama</th>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68]">Bulan Terisi</th>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68] text-right">Rata-rata KPI</th>
-                          <th className="py-2.5 px-3 font-semibold text-[#334E68]">Validasi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EDF2F7]">
-                        {kpiPreview.rows.map((r) => (
-                          <tr key={r.rowIndex} className={r.errors.length > 0 ? 'bg-[#FEF2F2]/60' : ''}>
-                            <td className="py-2.5 px-3 font-mono">{r.rowIndex}</td>
-                            <td className="py-2.5 px-3 font-mono font-semibold">{r.kode}</td>
-                            <td className="py-2.5 px-3">{r.nama}</td>
-                            <td className="py-2.5 px-3 text-xs text-[#334E68]">
-                              {r.filledMonthLabels && r.filledMonthLabels.length > 0
-                                ? `${r.filledMonthLabels.join(', ')} (${r.filledMonthLabels.length})`
-                                : r.parsedScore !== null
-                                  ? 'Nilai langsung'
-                                  : '—'}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-semibold">
-                              {r.parsedScore !== null ? formatRaportScore(r.parsedScore) : '—'}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              {r.errors.length > 0 ? (
-                                <span className="text-[#B91C1C] font-medium">{r.errors.join(' ')}</span>
-                              ) : r.warnings.length > 0 ? (
-                                <span className="text-[#B45309]">{r.warnings.join(' ')}</span>
-                              ) : (
-                                <span className="text-[#0F766E] font-medium">Siap</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
-              </div>
-            </Modal>
-          </section>
+          <AdminKpiImportSection
+            period={period}
+            members={members}
+            inputs={inputs}
+            kpiDetailsMap={kpiDetailsMap}
+            onSaved={() => reloadAll(true)}
+            onNotify={onNotify}
+          />
 
           {/* Note redirecting Attendance CSV to Pertemuan tab */}
           <section className="bg-[#F8FAFC] border border-[#DCE3EC] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
